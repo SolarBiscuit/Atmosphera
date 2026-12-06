@@ -4,8 +4,6 @@
 
 # Atmosphera
 
-Named Stratos until 2026-11-12 (0.10.0 and older).
-
 Clouds, sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) suite on Minecraft Forge 1.20.1:
 weather-driven, volumetric clouds that look like a shaderpack's, at about the cost of vanilla's, **without a
 shaderpack**. Later releases add the rest of the sky (see the roadmap).
