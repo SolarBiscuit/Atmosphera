@@ -2,7 +2,8 @@ package com.solarbiscuit.atmosphera.atmosphera.air;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
-import com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge;
+import com.solarbiscuit.atmosphera.lib.compat.lod.LodFogChain;
+import com.solarbiscuit.atmosphera.lib.compat.lod.LodHost;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
 import com.solarbiscuit.atmosphera.lib.gpu.GlStateSnapshot;
@@ -26,18 +27,22 @@ import org.lwjgl.system.MemoryStack;
 
 /**
  * Distant haze (0.6.0 "Air"): aerial perspective over the terrain, LOD terrain (NeoVoxy/Voxy in the scene depth,
- * Distant Horizons through the lib's DhBridge) and everything else that is not sky. One full-resolution pass at the
+ * Distant Horizons through the lib's LodHost) and everything else that is not sky. One full-resolution pass at the
  * lib's CLOUDS stage, before the clouds: {@code scene * T + haze * (1 - T)}, with T falling with distance beyond 96
  * blocks (half at a couple of kilometres in clear weather, much nearer in rain), denser low down. The haze colour is
  * the drawn sky's horizon in the view's direction (Atmosphera's sky-view table, so it glows towards the sun) mixed with
  * the fog colour (the biome's air); without Atmosphera's sky, the fog colour. Vanilla's fog still ends the render
  * distance; the haze reaches the far terrain vanilla fog never touches.
+ * <p>
+ * 0.16.2 (lib 0.12.0 LodHost, LodFogChain): the haze owns the LOD fog while it draws over the LODs, so NeoVoxy's (or
+ * DH's) own fog is off and the far LODs are fogged once; it fades to the sky over the last tenth of the LOD reach, so
+ * the LOD edge shows no hard line.
  */
 public final class HazePass {
     private static AtmosFeature feature;
     /** 0.14.2: the shared post-program holder (AtmospheraLib 0.11.0). */
     private static final com.solarbiscuit.atmosphera.lib.gpu.PostProgram PROGRAM = new com.solarbiscuit.atmosphera.lib.gpu.PostProgram(Atmosphera.LOGGER, "Atmosphera haze", "Atmosphera haze",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + DhBridge.GLSL + HazePass.HAZE,
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + HazePass.HAZE,
             "u_Depth", "atmos_DhDepth", "u_SkyView", "u_InvViewProj", "u_Haze", "u_Sky", "u_FogCol", "u_Forward");
 
     private HazePass() {
@@ -46,17 +51,54 @@ public final class HazePass {
     static void register(AtmosFeature air) {
         feature = air;
         PostPasses.register(air, PostPasses.Stage.CLOUDS, -10, "atmosphera_haze", HazePass::render);
+        // 0.16.2 (NV-2): the haze fogs the LODs itself while it draws, so the LOD host's own fog goes off.
+        LodFogChain.register(new LodFogChain.Provider() {
+            @Override
+            public String id() {
+                return "atmosphera:haze";
+            }
+
+            @Override
+            public String glsl(int base) {
+                return "";
+            }
+
+            @Override
+            public boolean ownsFog() {
+                return drawsOverLods();
+            }
+        });
+    }
+
+    /** The checks {@link #render} returns early on that do not change within a frame's draw. */
+    private static boolean drawable(Minecraft mc, ClientLevel level) {
+        return level != null && !PROGRAM.failed() && AtmospheraConfig.haze.get().floatValue() > 0f
+                && !Minecraft.useShaderTransparency()
+                && level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL
+                && mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.NONE;
+    }
+
+    /**
+     * 0.16.2: whether the haze will cover the LOD terrain this frame (the LOD fog chain's owner test): the haze draws,
+     * and on DH the LOD depth option is on and DH's depth is there (NeoVoxy's LODs are in the scene depth).
+     */
+    private static boolean drawsOverLods() {
+        Minecraft mc = Minecraft.getInstance();
+        if (feature == null || !feature.isActive() || !drawable(mc, mc.level)) {
+            return false;
+        }
+        long frame = AtmosClient.frame();
+        return LodHost.kind(frame) != LodHost.Kind.DH
+                || AtmospheraConfig.lodDepth.get() && LodHost.depthTexture(frame) != 0;
     }
 
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
-        float amount = AtmospheraConfig.haze.get().floatValue();
-        if (level == null || PROGRAM.failed() || amount <= 0f || Minecraft.useShaderTransparency()
-                || level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL
-                || mc.gameRenderer.getMainCamera().getFluidInCamera() != FogType.NONE) {
+        if (!drawable(mc, level)) {
             return;
         }
+        float amount = AtmospheraConfig.haze.get().floatValue();
         RenderTargets.Scene scene = RenderTargets.scene();
         if (!scene.usable()) {
             return;
@@ -72,7 +114,8 @@ public final class HazePass {
         // Distance (beyond the start) at which half the light is lost.
         float half = 2600f / Math.max(0.05f, amount * AirFog.hazeScale() * AirFog.stormHazeScale(rain))
                 * (1f - 0.55f * rain - 0.15f * thunder);
-        int dh = AtmospheraConfig.dhDepth.get() ? DhBridge.depthTexture(frame) : 0;
+        int dh = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
+        float lodFar = LodHost.farDistance(frame);
         GlStateSnapshot saved = GlStateSnapshot.save();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             if (!RenderTargets.bindColorOnly(scene)) {
@@ -86,13 +129,13 @@ public final class HazePass {
             GL20C.glUniform1i(PROGRAM.u(0), 12);
             GL20C.glUniform1i(PROGRAM.u(1), 11);
             GL20C.glUniform1i(PROGRAM.u(2), 13);
-            GL20C.glUniformMatrix4fv(PROGRAM.u(3), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+            GL20C.glUniformMatrix4fv(PROGRAM.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             GL20C.glUniform4f(PROGRAM.u(4), half, 96f, lut != 0 ? 1f : 0f, SkyPass.horizonExposure());
             GL20C.glUniform4f(PROGRAM.u(5), SkyPass.sunAzimuth(), SkyPass.horizonAngle(), (float) ctx.camera().y, dh != 0 ? 1f : 0f);
             float[] fog = RenderSystem.getShaderFogColor();
             GL20C.glUniform4f(PROGRAM.u(6), fog[0], fog[1], fog[2], 0f);
             var look = mc.gameRenderer.getMainCamera().getLookVector();
-            GL20C.glUniform4f(PROGRAM.u(7), look.x(), look.y(), look.z(), 0f);
+            GL20C.glUniform4f(PROGRAM.u(7), look.x(), look.y(), look.z(), lodFar);
             GL11C.glEnable(GL11C.GL_BLEND);
             GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
             GlslPrograms.drawFullscreen();
@@ -123,7 +166,7 @@ public final class HazePass {
             uniform vec4 u_Haze;     // x half distance, y start, z 1 = sky table bound, w exposure
             uniform vec4 u_Sky;      // x sun azimuth, y horizon elevation, z camera y, w 1 = DH depth bound
             uniform vec4 u_FogCol;   // rgb fog colour (the biome's air)
-            uniform vec4 u_Forward;  // xyz camera look direction
+            uniform vec4 u_Forward;  // xyz camera look direction, w LOD reach (blocks, 0 unknown; 0.16.2)
             in vec2 v_Uv;
             out vec4 fragColor;
 
@@ -137,7 +180,7 @@ public final class HazePass {
                     dist = length(rel.xyz / rel.w);
                 }
                 if (u_Sky.w > 0.5) {
-                    float dh = atmos_dhDistance(v_Uv);
+                    float dh = atmos_lodDistance(v_Uv);
                     if (dh < 1e8) {
                         dist = min(dist, dh / max(dot(dir, u_Forward.xyz), 1e-3));
                     }
@@ -149,6 +192,11 @@ public final class HazePass {
                 float midY = u_Sky.z + dir.y * dist * 0.5;
                 float density = exp(-max(midY - 63.0, 0.0) / 900.0);
                 float T = exp(-0.6931472 * (dist - u_Haze.y) / u_Haze.x * density);
+                if (u_Forward.w > 0.0) {
+                    // 0.16.2 (NV-3): the LOD terrain's far edge fades into the haze over its last tenth.
+                    float flatDist = dist * length(dir.xz);
+                    T *= 1.0 - smoothstep(u_Forward.w * 0.9, u_Forward.w, flatDist);
+                }
                 vec3 haze = u_FogCol.rgb;
                 if (u_Haze.z > 0.5) {
                     // The drawn sky just above the horizon, in this azimuth (the sky-view table, tonemapped as drawn).

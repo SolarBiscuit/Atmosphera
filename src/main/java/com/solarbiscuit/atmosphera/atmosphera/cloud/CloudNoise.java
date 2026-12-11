@@ -16,22 +16,28 @@ import java.nio.ByteBuffer;
 import java.util.stream.IntStream;
 
 /**
- * The clouds' noise textures, all tileable and computed here (no shipped textures), with a fixed seed so every client
- * gets the same clouds:
+ * The clouds' noise textures, all tileable, with a fixed seed so every client gets the same clouds:
  * <ul>
- *   <li>shape, 64³ RGBA8: R Perlin-Worley (billowy base), G/B/A inverted Worley fBm at three frequencies;</li>
- *   <li>detail, 32³ R8: higher-frequency Worley fBm that erodes the edges;</li>
+ *   <li>shape, 128³ RGBA8 (0.17.0, baked into the jar by {@code tools/cloud-noise/BakeCloudNoise.java}; 64³ computed
+ *       here when the file is missing): R Perlin-Worley (billowy base), G/B/A inverted Worley fBm at three
+ *       frequencies;</li>
+ *   <li>detail, 64³ RGBA8 (0.17.0, baked; 32³ computed here as the fallback): R higher-frequency Worley fBm that erodes
+ *       the edges, GBA round billows at 4, 8 and 16 cells that erode between the turrets of heaped tops (0.17.5,
+ *       AR-14; a curl vector until 0.17.4);</li>
  *   <li>weather, 256² RGBA8: R coverage (Perlin fBm), G cloud-type variation;</li>
  *   <li>layers, 512² RGBA8 (0.1.1): R cirrus fibres, G cirrus patches, B altocumulus cells, A a slow field for the
  *       altocumulus rows and patches. All smooth and unthresholded: the shader thresholds after filtering, so edges
  *       stay round at every distance (thresholds baked into texels showed up as squares).</li>
  * </ul>
- * About 2.5 MB of texture memory. Generated once on a background thread when first asked for (well under a second on a
- * desktop CPU, in parallel), then uploaded on the render thread.
+ * About 12 MB of texture memory with the baked cubes (2.5 MB computed). Loaded or generated once on a background thread
+ * when first asked for (well under a second on a desktop CPU, in parallel), then uploaded on the render thread.
  */
 public final class CloudNoise {
     static final int SHAPE = 64;
     static final int DETAIL = 32;
+    /** 0.17.0: the sizes of the textures in use (baked 128 and 64, or the computed SHAPE and DETAIL). */
+    private static volatile int shapeSize = SHAPE;
+    private static volatile int detailSize = DETAIL;
     static final int WEATHER = 256;
     static final int LAYERS = 512;
     private static final int SEED = 0x5715A705;
@@ -114,35 +120,21 @@ public final class CloudNoise {
         java.util.concurrent.ForkJoinPool pool = new java.util.concurrent.ForkJoinPool(
                 Math.max(1, Runtime.getRuntime().availableProcessors() - 2));
         try {
-            ByteBuffer shape = owned[0] = MemoryUtil.memAlloc(SHAPE * SHAPE * SHAPE * 4);
-            parallelFor(pool, SHAPE, z -> {
-                for (int y = 0; y < SHAPE; y++) {
-                    for (int x = 0; x < SHAPE; x++) {
-                        float u = (x + 0.5f) / SHAPE;
-                        float v = (y + 0.5f) / SHAPE;
-                        float w = (z + 0.5f) / SHAPE;
-                        float perlin = perlinFbm(u, v, w, 4, 3);
-                        float worley = worleyFbm(u, v, w, 4);
-                        float pw = clamp01(remap(perlin, worley - 1f, 1f, 0f, 1f));
-                        int i = ((z * SHAPE + y) * SHAPE + x) * 4;
-                        shape.put(i, toByte(pw));
-                        shape.put(i + 1, toByte(worleyFbm(u, v, w, 8)));
-                        shape.put(i + 2, toByte(worleyFbm(u, v, w, 16)));
-                        shape.put(i + 3, toByte(worleyFbm(u, v, w, 32)));
-                    }
+            // 0.17.0: the baked shape and detail from the jar when both are there.
+            ByteBuffer bakedShape = owned[0] = loadBaked("shape128.bin", 4);
+            ByteBuffer bakedDetail = owned[1] = bakedShape != null ? loadBaked("detail64.bin", 4) : null;
+            if (bakedShape == null || bakedDetail == null) {
+                if (bakedShape != null) {
+                    MemoryUtil.memFree(bakedShape);
                 }
-            });
-            ByteBuffer detail = owned[1] = MemoryUtil.memAlloc(DETAIL * DETAIL * DETAIL);
-            parallelFor(pool, DETAIL, z -> {
-                for (int y = 0; y < DETAIL; y++) {
-                    for (int x = 0; x < DETAIL; x++) {
-                        float u = (x + 0.5f) / DETAIL;
-                        float v = (y + 0.5f) / DETAIL;
-                        float w = (z + 0.5f) / DETAIL;
-                        detail.put((z * DETAIL + y) * DETAIL + x, toByte(worleyFbm(u, v, w, 4)));
-                    }
-                }
-            });
+                owned[0] = owned[1] = null;
+                computeShapeAndDetail(pool, owned);
+            } else {
+                shapeSize = cubeSize(bakedShape, 4);
+                detailSize = cubeSize(bakedDetail, 4);
+            }
+            ByteBuffer shape = owned[0];
+            ByteBuffer detail = owned[1];
             ByteBuffer weather = owned[2] = MemoryUtil.memAlloc(WEATHER * WEATHER * 4);
             parallelFor(pool, WEATHER, y -> {
                 for (int x = 0; x < WEATHER; x++) {
@@ -203,6 +195,86 @@ public final class CloudNoise {
         }
     }
 
+    /** The computed shape (64³) and detail (32³) of 0.16 and earlier, with 0.17.5's billows: the fallback (0.17.0). */
+    private static void computeShapeAndDetail(java.util.concurrent.ForkJoinPool pool, ByteBuffer[] owned) {
+        ByteBuffer shape = owned[0] = MemoryUtil.memAlloc(SHAPE * SHAPE * SHAPE * 4);
+        parallelFor(pool, SHAPE, z -> {
+            for (int y = 0; y < SHAPE; y++) {
+                for (int x = 0; x < SHAPE; x++) {
+                    float u = (x + 0.5f) / SHAPE;
+                    float v = (y + 0.5f) / SHAPE;
+                    float w = (z + 0.5f) / SHAPE;
+                    float perlin = perlinFbm(u, v, w, 4, 3);
+                    float worley = worleyFbm(u, v, w, 4);
+                    float pw = clamp01(remap(perlin, worley - 1f, 1f, 0f, 1f));
+                    int i = ((z * SHAPE + y) * SHAPE + x) * 4;
+                    shape.put(i, toByte(pw));
+                    shape.put(i + 1, toByte(worleyFbm(u, v, w, 8)));
+                    shape.put(i + 2, toByte(worleyFbm(u, v, w, 16)));
+                    shape.put(i + 3, toByte(worleyFbm(u, v, w, 32)));
+                }
+            }
+        });
+        // RGBA like the baked detail: R Worley fBm, GBA the billows (0.17.5).
+        ByteBuffer detail = owned[1] = MemoryUtil.memAlloc(DETAIL * DETAIL * DETAIL * 4);
+        parallelFor(pool, DETAIL, z -> {
+            for (int y = 0; y < DETAIL; y++) {
+                for (int x = 0; x < DETAIL; x++) {
+                    float u = (x + 0.5f) / DETAIL;
+                    float v = (y + 0.5f) / DETAIL;
+                    float w = (z + 0.5f) / DETAIL;
+                    int i = ((z * DETAIL + y) * DETAIL + x) * 4;
+                    detail.put(i, toByte(worleyFbm(u, v, w, 4)));
+                    detail.put(i + 1, toByte(billow(u, v, w, 4)));
+                    detail.put(i + 2, toByte(billow(u, v, w, 8)));
+                    detail.put(i + 3, toByte(billow(u, v, w, 16)));
+                }
+            }
+        });
+        shapeSize = SHAPE;
+        detailSize = DETAIL;
+    }
+
+    /**
+     * 0.17.0: a baked noise cube from {@code assets/atmosphera/textures/cloud/}: "ACN1", int size, int channels, then the
+     * deflated texels. Null (logged) when it is missing or does not match.
+     */
+    private static ByteBuffer loadBaked(String name, int channels) {
+        String path = "/assets/atmosphera/textures/cloud/" + name;
+        try (java.io.InputStream raw = CloudNoise.class.getResourceAsStream(path)) {
+            if (raw == null) {
+                Atmosphera.LOGGER.warn("Baked cloud noise {} not found; computing it instead", path);
+                return null;
+            }
+            java.io.DataInputStream in = new java.io.DataInputStream(new java.io.BufferedInputStream(raw));
+            byte[] magic = new byte[4];
+            in.readFully(magic);
+            int size = in.readInt();
+            int ch = in.readInt();
+            if (!"ACN1".equals(new String(magic, java.nio.charset.StandardCharsets.US_ASCII)) || ch != channels
+                    || size < 8 || size > 256) {
+                Atmosphera.LOGGER.warn("Baked cloud noise {} has an unknown format; computing it instead", path);
+                return null;
+            }
+            int bytes = size * size * size * channels;
+            byte[] data = new java.util.zip.InflaterInputStream(in).readNBytes(bytes);
+            if (data.length != bytes) {
+                Atmosphera.LOGGER.warn("Baked cloud noise {} is short; computing it instead", path);
+                return null;
+            }
+            ByteBuffer buffer = MemoryUtil.memAlloc(bytes);
+            buffer.put(0, data);
+            return buffer;
+        } catch (java.io.IOException | RuntimeException e) {
+            Atmosphera.LOGGER.warn("Could not read baked cloud noise {}: {}", path, e.toString());
+            return null;
+        }
+    }
+
+    private static int cubeSize(ByteBuffer data, int channels) {
+        return (int) Math.round(Math.cbrt(data.capacity() / (double) channels));
+    }
+
     private static void upload() {
         ByteBuffer shape = shapeData;
         ByteBuffer detail = detailData;
@@ -212,8 +284,9 @@ public final class CloudNoise {
         GL13C.glActiveTexture(GL13C.GL_TEXTURE15);
         Uploads.begin(1);
         try {
-            shapeTex = texture3d("Atmosphera cloud shape", SHAPE, GL11C.GL_RGBA8, GL11C.GL_RGBA, shape, 4);
-            detailTex = texture3d("Atmosphera cloud detail", DETAIL, GL30C.GL_R8, GL11C.GL_RED, detail, 1);
+            shapeTex = texture3d("Atmosphera cloud shape", shapeSize, GL11C.GL_RGBA8, GL11C.GL_RGBA, shape, 4);
+            // 0.17.0: RGBA (R the detail, GBA the curl); was R8.
+            detailTex = texture3d("Atmosphera cloud detail", detailSize, GL11C.GL_RGBA8, GL11C.GL_RGBA, detail, 4);
             weatherTex = GpuResources.texture("Atmosphera cloud weather");
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, weatherTex);
             GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, WEATHER, WEATHER, 0, GL11C.GL_RGBA,
@@ -425,6 +498,36 @@ public final class CloudNoise {
             }
         }
         return 1f - clamp01((float) Math.sqrt(best));
+    }
+
+    /**
+     * 0.17.5 (AR-14): round billows, 1 at a feature point falling as the square of the distance (domes, where the
+     * inverted Worley has cones), with feature points of their own (salt 5). The same as
+     * {@code tools/cloud-noise/BakeCloudNoise.java}: keep them in step.
+     */
+    private static float billow(float u, float v, float w, int period) {
+        float x = u * period;
+        float y = v * period;
+        float z = w * period;
+        int cx = (int) Math.floor(x);
+        int cy = (int) Math.floor(y);
+        int cz = (int) Math.floor(z);
+        float best = 9f;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int nx = cx + dx;
+                    int ny = cy + dy;
+                    int nz = cz + dz;
+                    int h = hash(Math.floorMod(nx, period), Math.floorMod(ny, period), Math.floorMod(nz, period), 5);
+                    float px = nx + rand01(h) - x;
+                    float py = ny + rand01(hash(h, 7, 0, 3)) - y;
+                    float pz = nz + rand01(hash(h, 0, 11, 4)) - z;
+                    best = Math.min(best, px * px + py * py + pz * pz);
+                }
+            }
+        }
+        return 1f - clamp01(best * 1.6f);
     }
 
     private static float worleyFbm(float u, float v, float w, int period) {

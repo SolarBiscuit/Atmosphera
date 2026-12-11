@@ -49,7 +49,8 @@ public final class CloudWeather {
     private static float coldness;
     private static float targetDry;
     private static float targetCold;
-    private static int biomeCountdown;
+    /** 0.16.8 (PF-X-5): the next biome sample (System.nanoTime); was every 30 frames, so it grew with FPS. */
+    private static long nextBiomeSample;
 
     /** Outputs for the pass. */
     static float coverage;
@@ -62,6 +63,10 @@ public final class CloudWeather {
     /** 0.13.0: towers including those a coming storm grows (deck height, cloud tops). */
     static float deckTowers;
     static float darken;
+    /** 0.16.7 (AR-3): 1 at night (sun 14 degrees or more below the horizon), 0 by day, eased over dusk. */
+    static float night;
+    /** 0.16.7 (AR-3): the most a rain deck covers at night, under the shader's closed sheet (from 0.9). */
+    private static final float NIGHT_DECK_CAP = 0.86f;
     /** 0.8.0: mammatus under the storm deck, 0..1: with the thunder, and fading over about 3 minutes after it. */
     static float mammatus;
     static float midCover;
@@ -87,6 +92,28 @@ public final class CloudWeather {
     /** 0.5.0: the surface wind's direction (unit, xz) for anvils, shelf clouds, rain shafts and orographic lift. */
     static float windX = 1f;
     static float windZ;
+    /** 0.16.0: the steering wind's speed (blocks a second) as the field's server integrates it (no drift slider). */
+    static float steerSpeed = 1.5f;
+
+    /**
+     * 0.16.0 "Living sky": the drift integrals of the synoptic field, from the latest snapshot and extrapolated on the
+     * client with the server's own formula ({@code FieldCore.beginCycle} in Stratos) since it arrived. While a field
+     * is shown the drift above is pulled towards these (time constant {@link #PULL_SECONDS}), so every player's clouds
+     * line up and the switch of drift source never jumps.
+     */
+    private static volatile com.solarbiscuit.atmosphera.lib.world.CloudField.Snapshot pendingField;
+    private static boolean extValid;
+    private static double extLowX, extLowZ, extHighX, extHighZ, extEvoX, extEvoZ;
+    /** Seconds the clouds have been drawn in this level (a field arriving within the first 2 s is taken at once). */
+    private static float levelSeconds;
+    private static final double PULL_SECONDS = 1.0;
+    /** The largest correction of the extrapolated drift at a keyframe (blocks), for the once-a-minute log. */
+    private static double maxCorrection;
+    private static int corrections;
+    private static float correctionSeconds;
+    /** The field's high deck turn and speed-up (Stratos's {@code FieldTuning.SHEAR} = 1). */
+    private static final double FIELD_COS = Math.cos(Math.toRadians(35.0));
+    private static final double FIELD_SIN = Math.sin(Math.toRadians(35.0));
 
     /** The cirrus deck's cover now, 0..1 (halos and sun dogs form in it). Valid while the clouds are drawn. */
     public static float cirrusCover() {
@@ -131,6 +158,15 @@ public final class CloudWeather {
         lastLevel = null;
         // 0.15.1: a faked forecast is a game time of the world it was made in.
         fakeAt = -1L;
+        pendingField = null;
+        extValid = false;
+        levelSeconds = 0f;
+        FieldCompose.forgetLevel();
+    }
+
+    /** 0.16.0: a field snapshot arrived (main thread); its drift integrals are taken at the next frame. */
+    static void fieldSnapshot(com.solarbiscuit.atmosphera.lib.world.CloudField.Snapshot snapshot) {
+        pendingField = snapshot;
     }
 
     static void update(ClientLevel level, float partialTick, double cameraX, double cameraY, double cameraZ) {
@@ -139,7 +175,7 @@ public final class CloudWeather {
             lastLevel = level;
             rain = level.getRainLevel(partialTick);
             thunder = level.getThunderLevel(partialTick);
-            biomeCountdown = 0;
+            nextBiomeSample = 0L;
             dryness = coldness = -1f;
         }
         boolean followWeather = AtmospheraConfig.weather.get();
@@ -163,8 +199,9 @@ public final class CloudWeather {
         // Share of a full downpour, for terms that are not zero in clear weather.
         float heavy = rain > 1e-3f ? wet / rain : 0f;
 
-        if (--biomeCountdown <= 0) {
-            biomeCountdown = 30;
+        long now = System.nanoTime();
+        if (now - nextBiomeSample >= 0L) {
+            nextBiomeSample = now + 250_000_000L;
             BlockPos pos = BlockPos.containing(cameraX, Math.min(cameraY, level.getMaxBuildHeight() - 1), cameraZ);
             Biome biome = level.getBiome(pos).value();
             Biome.Precipitation precipitation = biome.getPrecipitationAt(pos);
@@ -196,6 +233,10 @@ public final class CloudWeather {
         // stratus and nimbostratus; towers before a storm), and the deck breaks into stratocumulus after it.
         forecast(level, dt, followWeather, heavy);
         coverage = clamp01(coverage + preLow);
+        // 0.16.7 (AR-3): at night a rain deck stops short of a closed sheet, so stars show through its gaps instead of
+        // a black lid over the whole sky. Day storms stay closed; the cap eases in over dusk (sun 3 to 14 degrees down).
+        night = 1f - smoothstep(-0.25f, -0.05f, com.solarbiscuit.atmosphera.lib.world.SunSource.dirY());
+        coverage = Math.min(coverage, 1f - (1f - NIGHT_DECK_CAP) * night * rain);
         stratiform = clamp01(Math.max(stratiform, preStrat));
         // Thunder alone drives the storm extras (shelf cloud, mammatus, rain shafts); the forecast's convection only
         // grows the towers and the deck (deckTowers).
@@ -210,7 +251,9 @@ public final class CloudWeather {
         // Fair-weather cumulus use part of the deck, sheets less, storm towers all of it.
         // Nimbostratus in rain is thick too (0.1.1: was thinned, which left a featureless film).
         thickness = maxDepth * (0.62f + 0.38f * deckTowers + 0.1f * wet) * (1f - 0.4f * preThin);
-        darken = style.rainDarken() * clamp01(wet * 0.8f + thunder * 0.4f + rain * (kind > 0f ? 0.15f : 0.1f) * kind);
+        // 0.16.7 (AR-3): half as much at night (the deck's base went black against the night sky).
+        darken = style.rainDarken() * clamp01(wet * 0.8f + thunder * 0.4f + rain * (kind > 0f ? 0.15f : 0.1f) * kind)
+                * (1f - 0.5f * night);
         // In rain the altocumulus melts into a thin veil (the shader blends it by the stratiform weight).
         midCover = AtmospheraConfig.midDeck.get() ? clamp01((0.5f - 0.3f * dryness) * alto) * (1f - 0.3f * wet) : 0f;
         highCover = AtmospheraConfig.highDeck.get() ? clamp01((0.6f + 0.2f * coldness - 0.4f * wet) * cirrus + preHigh) : 0f;
@@ -240,6 +283,72 @@ public final class CloudWeather {
         double evoSpeed = (0.6 + 0.25 * speed) * AtmospheraConfig.drift.get();
         evoX += (WIND.dirX * 0.5 - WIND.dirZ * 0.866) * evoSpeed * dt;
         evoZ += (WIND.dirX * 0.866 + WIND.dirZ * 0.5) * evoSpeed * dt;
+        fieldDrift(level, dt);
+    }
+
+    /** 0.16.0: the field's drift integrals, extrapolated, and the pull of the drawn drift towards them. */
+    private static void fieldDrift(ClientLevel level, float dt) {
+        levelSeconds += dt;
+        steerSpeed = (float) (1.5 + 6.0 * WIND.strength + 3.0 * WIND.gust);
+        com.solarbiscuit.atmosphera.lib.world.CloudField.Snapshot s = pendingField;
+        boolean fresh = false;
+        if (s != null) {
+            pendingField = null;
+            if (s.dimension().equals(level.dimension())) {
+                fresh = !extValid;
+                if (!fresh && !s.jump()) {
+                    // How far the client's extrapolation had drifted from the server's integral: two clients with the
+                    // same snapshot draw the same sky up to this (logged once a minute, the agreement check).
+                    double err = Math.hypot(extLowX - s.lowX(), extLowZ - s.lowZ());
+                    maxCorrection = Math.max(maxCorrection, err);
+                    corrections++;
+                }
+                extValid = true;
+                extLowX = s.lowX();
+                extLowZ = s.lowZ();
+                extHighX = s.highX();
+                extHighZ = s.highZ();
+                extEvoX = s.evoX();
+                extEvoZ = s.evoZ();
+            }
+        } else if (extValid) {
+            // The server's formula: low deck with the steering wind, high deck 2.5x faster and turned 35 degrees,
+            // the shape noise at 0.6 + 0.25 speed and 60 degrees.
+            double v = steerSpeed;
+            extLowX += WIND.dirX * v * dt;
+            extLowZ += WIND.dirZ * v * dt;
+            double hs = v * 2.5;
+            extHighX += (WIND.dirX * FIELD_COS - WIND.dirZ * FIELD_SIN) * hs * dt;
+            extHighZ += (WIND.dirX * FIELD_SIN + WIND.dirZ * FIELD_COS) * hs * dt;
+            double evo = 0.6 + 0.25 * v;
+            extEvoX += (WIND.dirX * 0.5 - WIND.dirZ * 0.866) * evo * dt;
+            extEvoZ += (WIND.dirX * 0.866 + WIND.dirZ * 0.5) * evo * dt;
+        }
+        FieldCompose.tick(level, dt);
+        if (!extValid || FieldCompose.current(level) == null) {
+            return;
+        }
+        correctionSeconds += dt;
+        if (correctionSeconds >= 60f && corrections > 0) {
+            com.solarbiscuit.atmosphera.atmosphera.Atmosphera.LOGGER.info(
+                    "[Atmosphera] Cloud field drift: largest correction {} blocks over {} keyframes in the last minute",
+                    String.format(java.util.Locale.ROOT, "%.2f", maxCorrection), corrections);
+            correctionSeconds = 0f;
+            maxCorrection = 0.0;
+            corrections = 0;
+        }
+        // A field that arrives as the world opens is taken at once (nothing was drawn yet); later, the drawn drift
+        // slides to it over about 3 s. 0.16.7 (AR-4): while the field catches up (it runs faster than real time, so
+        // each keyframe's drift is further ahead), over the keyframe interval instead, so the corrections spread out
+        // rather than sliding in a second.
+        double pull = Math.max(PULL_SECONDS, FieldCompose.catchUpGap());
+        double a = fresh && levelSeconds < 2f ? 1.0 : 1.0 - Math.exp(-dt / pull);
+        lowX += (extLowX - lowX) * a;
+        lowZ += (extLowZ - lowZ) * a;
+        highX += (extHighX - highX) * a;
+        highZ += (extHighZ - highZ) * a;
+        evoX += (extEvoX - evoX) * a;
+        evoZ += (extEvoZ - evoZ) * a;
     }
 
     /** This frame's forecast terms (see {@link #forecast}). */
@@ -334,7 +443,7 @@ public final class CloudWeather {
     public static String describe() {
         return String.format(java.util.Locale.ROOT, "Clouds: coverage %.2f, stratiform %.2f, towers %.2f, convection %.2f, "
                         + "stratocumulus %.2f, cirrocumulus %.2f, forecast build-up %.2f%s", coverage, stratiform, towers,
-                conv, scShare, ccCover, pre, fakeAt >= 0L ? " (faked)" : "");
+                conv, scShare, ccCover, pre, fakeAt >= 0L ? " (faked)" : "") + ". " + FieldCompose.describe();
     }
 
     /** Exponential approach with time constant {@code tau} seconds. */}

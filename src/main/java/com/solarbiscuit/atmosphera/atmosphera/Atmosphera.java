@@ -33,6 +33,8 @@ public final class Atmosphera {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         convertStarAmount();
         convertSkyBrightness();
+        renameLodDepth();
+        convertCloudQuality();
         AtmospheraConfig.register();
         CloudPass.register();
         SkyPass.register();
@@ -40,6 +42,7 @@ public final class Atmosphera {
         com.solarbiscuit.atmosphera.lib.client.AtmosClient.onLeaveLevel(() -> {
             com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather.forgetLevel();
             com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.forgetLevel();
+            com.solarbiscuit.atmosphera.atmosphera.air.AirFog.forgetLevel();
         });
         com.solarbiscuit.atmosphera.atmosphera.air.AirFog.register();
         // 0.9.0: the blood moon on skybox moons; 0.7.0: /atmosphera skyeffect (a client command).
@@ -61,6 +64,38 @@ public final class Atmosphera {
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Loader());
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Loader());
         });
+    }
+
+    /**
+     * 0.17.0 "Billow": the cloud quality tiers moved up; LOW is the old HIGH and MEDIUM and HIGH are new, costlier tiers.
+     * A file written before 0.17.0 (no {@code quality_scale} key) gets LOW whatever it had, so nobody pays for the new
+     * tiers without choosing them; the old LOW and MEDIUM no longer exist. Runs once, before Forge reads the file.
+     */
+    private static void convertCloudQuality() {
+        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change change =
+                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "quality_scale", "clouds",
+                        java.util.regex.Pattern.compile("(?m)^(\\s*quality\\s*=\\s*\")([A-Za-z]+)"),
+                        value -> "LOW".equals(value) ? null : "LOW", LOGGER, "cloud quality");
+        if (change != null) {
+            LOGGER.info("[Atmosphera] Atmosphera 0.17.0 moved the cloud quality tiers up: {} is now {} (the old HIGH; "
+                    + "MEDIUM and HIGH are new, costlier tiers).", change.before(), change.after());
+        }
+    }
+
+    /**
+     * 0.16.2: {@code distant_horizons_depth} (section [view]) is now {@code lod_depth}. A file written before keeps its
+     * choice: the key is renamed in place, once, before Forge reads the file (which would otherwise drop the old key and
+     * add the new one at its default).
+     */
+    private static void renameLodDepth() {
+        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change change =
+                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "lod_depth", "view",
+                        java.util.regex.Pattern.compile("(?m)^(\\s*)(distant_horizons_depth)(?=\\s*=)"),
+                        key -> "lod_depth", LOGGER, "LOD depth option");
+        if (change != null) {
+            LOGGER.info("[Atmosphera] Atmosphera 0.16.2 renamed the option {} to {} (same value).",
+                    change.before(), change.after());
+        }
     }
 
     /**

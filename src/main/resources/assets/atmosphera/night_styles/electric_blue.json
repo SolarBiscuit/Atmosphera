@@ -1,7 +1,7 @@
 {
   "image": "atmosphera:textures/night/electric_blue.jpg",
-  "width": 4096,
-  "height": 1857,
+  "width": 6000,
+  "height": 2720,
   "fov": 90,
   "tint": [
     0.0,

@@ -5,7 +5,7 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.lerp;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
-import com.solarbiscuit.atmosphera.lib.compat.dh.DhBridge;
+import com.solarbiscuit.atmosphera.lib.compat.lod.LodHost;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
@@ -15,6 +15,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.world.CloudCover;
+import com.solarbiscuit.atmosphera.lib.world.CloudShadowShader;
 import com.solarbiscuit.atmosphera.lib.world.SkySource;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
@@ -47,11 +48,10 @@ import org.lwjgl.system.MemoryStack;
  * to other mods.
  */
 public final class CloudPass {
-    private static final int CAP_LINES = 360;
-    private static final int CAP_LINES_HIGH = 720;
 
     private static AtmosFeature feature;
     private static AtmosFeature shadowFeature;
+    private static AtmosFeature lodShadowFeature;
     private static Program shadow;
     private static final float[] SHADOW_REL = new float[2];
     private static Program march;
@@ -97,6 +97,7 @@ public final class CloudPass {
                 .switchedBy(AtmospheraConfig.clouds)
                 .register();
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, 0, "atmosphera_clouds", CloudPass::render);
+        FieldCompose.register();
         // Cloud shadows (0.2.0): drawn in the cloud pass; a feature of their own so they can be switched and so the
         // overlap guard can see them.
         shadowFeature = AtmosFeature.builder(Atmosphera.MOD_ID, "cloud_shadows")
@@ -104,6 +105,17 @@ public final class CloudPass {
                 .uses(AtmosFeature.Uses.WORLD_PASS)
                 .switchedBy(AtmospheraConfig.shadows)
                 .register();
+        // 0.16.4: the same shadows on LOD terrain (NeoVoxy or Distant Horizons) without Lumis: the lib's LOD cloud
+        // shade, which stands down while Lumis's LOD sun shading (it applies them itself) is active.
+        lodShadowFeature = AtmosFeature.builder(Atmosphera.MOD_ID, "lod_cloud_shadows")
+                .uses(AtmosFeature.Uses.TERRAIN_SHADER)
+                .switchedBy(AtmospheraConfig.shadows)
+                .enabledWhen(() -> AtmospheraConfig.shadows.enabled().get() && AtmospheraConfig.lodCloudShadows.get())
+                .register();
+        CloudShadowShader.applyOnLods(lodShadowFeature);
+        // 0.16.5: Distant Horizons' own clouds are hidden while these draw (lib 0.13.8); they return when these stop.
+        com.solarbiscuit.atmosphera.lib.compat.lod.LodHostClouds.register(Atmosphera.MOD_ID,
+                () -> AtmospheraConfig.dhCloudOverride.get() && drawing());
         CloudCover.register(feature, new CloudCover.Provider() {
             @Override
             public float sunCover() {
@@ -203,6 +215,12 @@ public final class CloudPass {
         if (!scene.usable()) {
             return;
         }
+        // 0.16.0: the synoptic field switches the programs' define (once per change, through a recompile).
+        // 0.16.1: so does the dev A/B between the 0.16.1 and 0.16.0 field paths (FieldDev, off in normal use).
+        FieldDev.tick(fieldCompiled && FieldCompose.weight() >= 1f);
+        if (march != null && (fieldCompiled != FieldCompose.defined() || legacyCompiled != FieldDev.legacy())) {
+            releasePrograms();
+        }
         if (march == null && !compile()) {
             return;
         }
@@ -218,7 +236,8 @@ public final class CloudPass {
                     CloudWeather.windX, CloudWeather.windZ);
         }
         AtmospheraConfig.Quality quality = AtmospheraConfig.quality.get();
-        int cap = quality == AtmospheraConfig.Quality.HIGH ? CAP_LINES_HIGH : CAP_LINES;
+        // 0.17.0: the cap per tier (was 360 lines, 720 on HIGH).
+        int cap = quality.capLines;
         int divisor = Math.max(quality.divisor, (scene.height() + cap - 1) / cap);
         boolean temporal = quality.temporal && AtmospheraConfig.debug.get() == 0;
         if (low == null || lowDivisor != divisor) {
@@ -248,10 +267,35 @@ public final class CloudPass {
         }
 
         long frame = AtmosClient.frame();
-        int dhTexture = AtmospheraConfig.dhDepth.get() ? DhBridge.depthTexture(frame) : 0;
+        int dhTexture = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
         FrameUniforms.update(frame);
         GlStateSnapshot saved = GlStateSnapshot.save();
+        boolean fieldUnits = false;
         try (MemoryStack stack = MemoryStack.stackPush()) {
+            // 0. The synoptic field's targets (0.16.0), in the drift frame round the camera.
+            FIELD_OFF[3] = 0f;
+            if (fieldCompiled && FieldCompose.weight() > 0f) {
+                if (preparedFrame != frame) {
+                    prepare(ctx, camera, quality, frame);
+                }
+                double frameX = camera.x - CloudWeather.lowX;
+                double frameZ = camera.z - CloudWeather.lowZ;
+                FieldCompose.draw(level, frame, frameX, frameZ, CloudStyle.current(), V[V_LIFE], V[V_LIFE + 1],
+                        V[V_LIFE + 2]);
+                FieldCompose.params(frameX, frameZ, FIELD_OFF, FIELD_RECT);
+                // Units 6 and 7 are tracked by vanilla's GlStateManager: put back what was bound there. 0.16.8
+                // (PF-ATM-6): what GlStateManager has cached for them (lib 0.14.0), not two driver round trips a frame;
+                // the driver only when the cache is not readable.
+                for (int i = 0; i < 2; i++) {
+                    FIELD_SAVED[i] = com.solarbiscuit.atmosphera.lib.gpu.GlStateCache.cachedTexture2D(6 + i);
+                    if (FIELD_SAVED[i] < 0) {
+                        GL13C.glActiveTexture(GL13C.GL_TEXTURE6 + i);
+                        FIELD_SAVED[i] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+                    }
+                }
+                fieldUnits = true;
+                FieldCompose.bindTargets();
+            }
             // 1. March (MRT: colour + depth targets).
             GpuTimers.begin("atmosphera_march");
             if (!bindMrt()) {
@@ -283,7 +327,7 @@ public final class CloudPass {
                 GL20C.glUniform1i(p.u(0), 13);
                 GL20C.glUniform1i(p.u(1), 15);
                 GL20C.glUniform1i(p.u(2), 14);
-                GL20C.glUniformMatrix4fv(p.u(3), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+                GL20C.glUniformMatrix4fv(p.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
                 GL20C.glUniform4i(p.u(4), history.valid() ? 1 : 0, 0, 0, 0);
                 ctx.bindReproject(resolveReproject, stack);
                 GlslPrograms.drawFullscreen();
@@ -307,7 +351,7 @@ public final class CloudPass {
                 GL20C.glUniform1i(p.u(1), 14);
                 GL20C.glUniform1i(p.u(2), 15);
                 GL20C.glUniform1i(p.u(3), 12);
-                GL20C.glUniformMatrix4fv(p.u(4), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+                GL20C.glUniformMatrix4fv(p.u(4), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
                 // z: from above the altocumulus the thin decks lie in front of the low deck. 0.8.0: with the
                 // altocumulus in the low deck's output the thin target holds the cirrus alone.
                 int thinFrom = altoVolume(quality) ? AtmospheraConfig.highHeight.get() : AtmospheraConfig.midHeight.get();
@@ -325,7 +369,7 @@ public final class CloudPass {
             bind(14, GL12C.GL_TEXTURE_3D, CloudNoise.detail());
             bind(15, GL11C.GL_TEXTURE_2D, CloudNoise.weather());
             GpuTimers.begin("atmosphera_probe");
-            if (SunProbe.begin(quality == AtmospheraConfig.Quality.LOW ? 0.25f : 0.1f)) {
+            if (SunProbe.begin(0.1f)) {
                 GL20C.glUseProgram(probe.id());
                 setCommon(probe, ctx, camera, quality, frame, false, false, stack);
                 GL20C.glUniform4f(probe.u(Program.PROBE0), SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0f);
@@ -338,13 +382,13 @@ public final class CloudPass {
             // 5. Cloud shadow map (0.2.0), read by terrain, LODs and Lumis through the lib's atmos_cloudShadow.
             if (shadowFeature.isActive()) {
                 GpuTimers.begin("atmosphera_shadow");
-                int res = quality == AtmospheraConfig.Quality.HIGH ? 512 : 256;
+                int res = quality.shadowResolution;
                 float planeY = CloudWeather.base + 0.4f * CloudWeather.thickness;
                 if (CloudShadow.begin(res, camera.x, camera.z, planeY, SHADOW_REL)) {
                     GL20C.glUseProgram(shadow.id());
                     setCommon(shadow, ctx, camera, quality, frame, false, false, stack);
                     GL20C.glUniform4i(shadow.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF),
-                            quality == AtmospheraConfig.Quality.LOW ? 3 : 6, quality == AtmospheraConfig.Quality.LOW ? 0 : 1);
+                            quality.shadowSteps, 1);
                     GL20C.glUniform4f(shadow.u(Program.PROBE0), SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0f);
                     GL20C.glUniform4f(shadow.u(Program.PROBE1), SHADOW_REL[0], SHADOW_REL[1], CloudShadow.SIZE_BLOCKS, planeY);
                     GlslPrograms.drawFullscreen();
@@ -374,7 +418,7 @@ public final class CloudPass {
                     GL20C.glUseProgram(map.id());
                     setCommon(map, ctx, camera, quality, frame, false, false, stack);
                     GL20C.glUniform4i(map.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF),
-                            quality == AtmospheraConfig.Quality.LOW ? 4 : 6, 1);
+                            quality.mapSteps, 1);
                     // w: the angle one map texel covers (for the thin layers' mip level).
                     GL20C.glUniform4f(map.u(Program.FORWARD), LOOK.x, LOOK.y, LOOK.z, 0.05f);
                     GL20C.glUniform4f(map.u(Program.PROBE0), camera.y > AtmospheraConfig.midHeight.get() ? 1f : 0f, 0f, 0f, 0f);
@@ -390,6 +434,12 @@ public final class CloudPass {
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
                 GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
                 GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
+            }
+            if (fieldUnits) {
+                for (int i = 0; i < 2; i++) {
+                    GL13C.glActiveTexture(GL13C.GL_TEXTURE6 + i);
+                    GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, FIELD_SAVED[i]);
+                }
             }
             saved.restore();
         }
@@ -443,32 +493,58 @@ public final class CloudPass {
             mrtFbo = com.solarbiscuit.atmosphera.lib.gpu.GpuResources.framebuffer("Atmosphera cloud march");
         }
         GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, mrtFbo);
-        // Attached every frame: the targets are recreated on resize, often with the same ids.
-        GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, low.texture(), 0);
-        GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D,
-                lowDepth.texture(), 0);
-        GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT2, GL11C.GL_TEXTURE_2D,
-                thinTarget.texture(), 0);
-        GL20C.glDrawBuffers(DRAW_BUFFERS);
-        if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
-            Atmosphera.LOGGER.error("Atmosphera cloud framebuffer incomplete; clouds off");
-            compileFailed = true;
-            return false;
+        // The targets are recreated on resize, often with the same ids. 0.16.8 (PF-ATM-7): attached, given their draw
+        // buffers and checked only when an id or a size changed, no longer every frame (the status check can make the
+        // driver wait). A recreated target with the same id and size keeps a valid attachment.
+        int a = low.texture();
+        int b = lowDepth.texture();
+        int c = thinTarget.texture();
+        if (a != mrtAttached[0] || b != mrtAttached[1] || c != mrtAttached[2] || low.width() != mrtAttached[3]
+                || low.height() != mrtAttached[4]) {
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, a, 0);
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D, b, 0);
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT2, GL11C.GL_TEXTURE_2D, c, 0);
+            GL20C.glDrawBuffers(DRAW_BUFFERS);
+            if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
+                Atmosphera.LOGGER.error("Atmosphera cloud framebuffer incomplete; clouds off");
+                compileFailed = true;
+                java.util.Arrays.fill(mrtAttached, 0);
+                return false;
+            }
+            mrtAttached[0] = a;
+            mrtAttached[1] = b;
+            mrtAttached[2] = c;
+            mrtAttached[3] = low.width();
+            mrtAttached[4] = low.height();
         }
         GL11C.glViewport(0, 0, low.width(), low.height());
         return true;
     }
 
+    /** 0.16.8: the march framebuffer's attached texture ids and size (all 0 until attached; see {@link #bindMrt}). */
+    private static final int[] mrtAttached = new int[5];
+
     /** The per-frame uniform values (0.2.0: computed once per frame, then only uploaded per program). */
-    private static final float[] V = new float[96];
+    /** 0.17.2 (AR-10): world seconds of one turn of the cloud life cycle at 100% (was 600). */
+    private static final double LIFE_CYCLE_SECONDS = 1200.0;
+    private static final float[] V = new float[92];
+    /** 0.16.0: the field's offsets and valid rectangle for the march ({@link FieldCompose#params}). */
+    private static final float[] FIELD_OFF = new float[4];
+    private static final float[] FIELD_RECT = new float[4];
+    private static final int[] FIELD_SAVED = new int[2];
+    /** 0.16.0: whether the programs were compiled with {@code ATMOSPHERA_FIELD}. */
+    private static boolean fieldCompiled;
+    /** 0.16.1: whether the programs were compiled with the dev switch for the 0.16.0 field path ({@link FieldDev}). */
+    private static boolean legacyCompiled;
     private static final float[] LOW_SUN = new float[3];
     private static final float[] HIGH_SUN = new float[3];
+    // 0.17.1: the cell slot of the removed cell style (after V_SCALE) is gone.
     private static final int V_CAMERA = 0, V_FORWARD = 4, V_DECK = 8, V_TYPE = 12, V_LAYERS = 16, V_SHAPE_OFF = 20,
-            V_WEATHER_OFF = 24, V_SCALE = 28, V_BLOCK = 32, V_LIGHT_DIR = 36, V_LIGHT_COL = 40, V_AMB_TOP = 44,
-            V_AMB_BOTTOM = 48, V_HAZE = 52, V_TINT = 56, V_MARCH = 60, V_STORM = 64, V_FLASH = 68, V_REGION = 72,
-            V_LOCAL = 76, V_LIGHT_HIGH = 80, V_AMB_SUN = 84, V_LIFE = 88, V_KINDS = 92;
+            V_WEATHER_OFF = 24, V_SCALE = 28, V_LIGHT_DIR = 32, V_LIGHT_COL = 36, V_AMB_TOP = 40,
+            V_AMB_BOTTOM = 44, V_HAZE = 48, V_TINT = 52, V_MARCH = 56, V_STORM = 60, V_FLASH = 64, V_REGION = 68,
+            V_LOCAL = 72, V_LIGHT_HIGH = 76, V_AMB_SUN = 80, V_LIFE = 84, V_KINDS = 88;
     private static final int[] V_SLOTS = {Program.CAMERA, Program.FORWARD, Program.DECK, Program.TYPE, Program.LAYERS,
-            Program.SHAPE_OFF, Program.WEATHER_OFF, Program.SCALE, Program.BLOCK, Program.LIGHT_DIR, Program.LIGHT_COL,
+            Program.SHAPE_OFF, Program.WEATHER_OFF, Program.SCALE, Program.LIGHT_DIR, Program.LIGHT_COL,
             Program.AMB_TOP, Program.AMB_BOTTOM, Program.HAZE, Program.TINT, Program.MARCH, Program.STORM,
             Program.FLASH, Program.REGION_OFF, Program.LOCAL, Program.LIGHT_HIGH, Program.AMB_SUN, Program.LIFE,
             Program.KINDS};
@@ -503,21 +579,28 @@ public final class CloudPass {
         float lines = low != null && low.height() > 0 ? low.height() : 360f;
         put(V_FORWARD, LOOK.x, LOOK.y, LOOK.z, 2f / (Math.max(ctx.projection().m11(), 1e-3f) * lines));
 
-        boolean blocky = style.blockCell() > 0f;
-        float thickness = blocky ? style.blockDepth() : CloudWeather.thickness;
-        put(V_DECK, CloudWeather.base, Math.max(8f, thickness), CloudWeather.coverage,
+        put(V_DECK, CloudWeather.base, Math.max(8f, CloudWeather.thickness), CloudWeather.coverage,
                 style.extinction() * AtmospheraConfig.density.get().floatValue());
         put(V_TYPE, CloudWeather.stratiform, CloudWeather.deckTowers, style.softness(), style.detail());
         put(V_LAYERS, AtmospheraConfig.midHeight.get(), AtmospheraConfig.highHeight.get(),
-                blocky ? 0f : CloudWeather.midCover, blocky ? 0f : CloudWeather.highCover);
+                CloudWeather.midCover, CloudWeather.highCover);
         // 0.13.0 "Cloud life": the life cycle's phase (the same on every client: world time), and the cloud kinds.
+        // 0.17.2 (AR-10): one turn is 20 minutes at 100% (was 10), so a cloud grows for 10 minutes and fades for 10.
         float lifeSpeed = AtmospheraConfig.lifeSpeed.get().floatValue();
         double lifeTurn = CloudWeather.lifeFreeze >= 0f ? CloudWeather.lifeFreeze
-                : com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) * lifeSpeed / 600.0;
+                : com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) * lifeSpeed / LIFE_CYCLE_SECONDS;
         double lifeAngle = 2.0 * Math.PI * (lifeTurn - Math.floor(lifeTurn));
-        float lifeOn = blocky || (lifeSpeed <= 0f && CloudWeather.lifeFreeze < 0f) ? 0f : 1f;
+        float lifeOn = lifeSpeed <= 0f && CloudWeather.lifeFreeze < 0f ? 0f : 1f;
         put(V_LIFE, (float) Math.cos(lifeAngle), (float) Math.sin(lifeAngle), lifeOn, 0.7f);
-        put(V_KINDS, CloudWeather.scShare, CloudWeather.conv, 0f, blocky ? 0f : CloudWeather.ccCover);
+        // z, 0.17.2 (AR-11): heaped cumulus 1 on, 0 off; -1 off with nothing else in the low deck (no sheets, rain, storm
+        // or weather field), so the march skips the deck.
+        float heaped = 1f;
+        if (!AtmospheraConfig.lowDeck.get()) {
+            boolean deckEmpty = CloudWeather.stratiform < 0.01f && CloudWeather.deckTowers < 0.01f
+                    && CloudWeather.towers < 0.01f && !(fieldCompiled && FieldCompose.weight() > 0f);
+            heaped = deckEmpty ? -1f : 0f;
+        }
+        put(V_KINDS, CloudWeather.scShare, CloudWeather.conv, heaped, CloudWeather.ccCover);
 
         // Noise positions: world position minus drift, as a fraction of each tile (double precision here).
         double lowX = camera.x - CloudWeather.lowX;
@@ -533,10 +616,6 @@ public final class CloudPass {
         put(V_WEATHER_OFF, frac(lowX / style.weatherSize()), frac(lowZ / style.weatherSize()),
                 frac(highX / highSize), frac(highZ / highSize));
         put(V_SCALE, 1f / style.shapeSize(), 1f / style.detailSize(), 1f / style.weatherSize(), 1f / highSize);
-        float cell = style.blockCell();
-        put(V_BLOCK, cell, style.blockDepth(),
-                blocky ? (float) (lowX - Math.floor(lowX / cell) * cell) : 0f,
-                blocky ? (float) (lowZ - Math.floor(lowZ / cell) * cell) : 0f);
 
         // Light: the sun by day, carrying on a little below the horizon (clouds stay lit after sunset), else the moon.
         float sx = SunSource.dirX();
@@ -571,7 +650,9 @@ public final class CloudPass {
             put(V_AMB_SUN, 0.22f * golden * LOW_SUN[0], 0.22f * golden * LOW_SUN[1], 0.22f * golden * LOW_SUN[2], golden);
         } else {
             // 0.9.0: a lunar eclipse takes most of the moonlight off the clouds.
-            float moon = 0.22f * level.getMoonBrightness() * overcast
+            // 0.16.7 (AR-3): the weather takes less of the moonlight (40% of the way back to clear): a storm deck at
+            // night is dark grey, not black.
+            float moon = 0.22f * level.getMoonBrightness() * lerp(overcast, 1f, 0.4f)
                     * com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.moonLightScale();
             put(V_LIGHT_DIR, -sx, -sy, -sz, 0f);
             put(V_LIGHT_COL, 0.78f * moon, 0.86f * moon, moon, style.forward());
@@ -589,10 +670,12 @@ public final class CloudPass {
         // 0.12.1: under a closed deck the light from above is the deck's own grey, dimmer than a clear sky's blue.
         float deck = smoothstep(0.6f, 1.0f, CloudWeather.coverage);
         float skyGrey = 0.2126f * SKY[0] + 0.7152f * SKY[1] + 0.0722f * SKY[2];
-        float ambDim = 1f - 0.3f * deck;
-        put(V_AMB_TOP, (lerp(SKY[0], skyGrey, 0.5f * deck) * 0.9f + 0.015f) * ambDim,
-                (lerp(SKY[1], skyGrey, 0.5f * deck) * 0.9f + 0.017f) * ambDim,
-                (lerp(SKY[2], skyGrey, 0.5f * deck) * 0.9f + 0.02f) * ambDim, style.ambient());
+        // 0.16.7 (AR-3): at night the deck does not dim it, and a faint floor keeps a storm deck's base off black.
+        float night = CloudWeather.night;
+        float ambDim = 1f - 0.3f * deck * (1f - night);
+        put(V_AMB_TOP, (lerp(SKY[0], skyGrey, 0.5f * deck) * 0.9f + 0.015f) * ambDim + 0.015f * night,
+                (lerp(SKY[1], skyGrey, 0.5f * deck) * 0.9f + 0.017f) * ambDim + 0.018f * night,
+                (lerp(SKY[2], skyGrey, 0.5f * deck) * 0.9f + 0.02f) * ambDim + 0.025f * night, style.ambient());
         put(V_AMB_BOTTOM, fog[0] * 0.5f, fog[1] * 0.5f, fog[2] * 0.52f, style.powder());
         put(V_HAZE, fog[0], fog[1], fog[2], CloudWeather.darken);
 
@@ -613,7 +696,7 @@ public final class CloudPass {
         // 0.8.0: mammatus under the storm deck (thunder, a few minutes after it, or forced), and the low sun that
         // shines in under the deck and lights their sunward sides.
         int pouches = com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.mammatusMode();
-        float mammatus = blocky || !AtmospheraConfig.mammatus.get() || pouches == com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.OFF
+        float mammatus = !AtmospheraConfig.mammatus.get() || pouches == com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.OFF
                 ? 0f : pouches == com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.ON ? -1f
                 : AtmospheraConfig.stormShapes.get() && CloudWeather.mammatus > 0.1f
                 ? (CloudWeather.mammatus - 0.1f) / 0.9f : 0f;
@@ -622,9 +705,9 @@ public final class CloudPass {
                 underSun);
         // 0.5.0 "Storm": anvils, mammatus and shelf clouds in thunder, rain shafts in rain, lightning, and the regional
         // map (biomes and terrain around). Each switchable.
-        boolean storms = AtmospheraConfig.stormShapes.get() && !blocky;
+        boolean storms = AtmospheraConfig.stormShapes.get();
         put(V_STORM, storms ? CloudWeather.towers : 0f, CloudWeather.windX, CloudWeather.windZ,
-                AtmospheraConfig.rainShafts.get() && !blocky ? CloudWeather.rain : 0f);
+                AtmospheraConfig.rainShafts.get() ? CloudWeather.rain : 0f);
         float flash = AtmospheraConfig.lightning.get() ? Lightning.STATE[3] : 0f;
         put(V_FLASH, Lightning.STATE[0], Lightning.STATE[1], Lightning.STATE[2], flash);
         RegionMap.params(V, V_REGION, camera.x, camera.z);
@@ -636,7 +719,7 @@ public final class CloudPass {
 
     /** Whether the altocumulus is marched as a thin volume (0.8.0) instead of drawn as a flat layer. */
     private static boolean altoVolume(AtmospheraConfig.Quality quality) {
-        return quality.temporal && AtmospheraConfig.altoVolume.get() && CloudStyle.current().blockCell() <= 0f;
+        return quality.temporal && AtmospheraConfig.altoVolume.get();
     }
 
     private static void setCommon(Program p, PostPasses.Context ctx, Vec3 camera, AtmospheraConfig.Quality quality,
@@ -644,26 +727,34 @@ public final class CloudPass {
         if (preparedFrame != frame) {
             prepare(ctx, camera, quality, frame);
         }
-        GL20C.glUniform1i(p.u(Program.DEPTH), 12);
-        GL20C.glUniform1i(p.u(Program.SHAPE), 13);
-        GL20C.glUniform1i(p.u(Program.DETAIL), 14);
-        GL20C.glUniform1i(p.u(Program.WEATHER), 15);
-        GL20C.glUniform1i(p.u(Program.DH), 11);
-        GL20C.glUniform1i(p.u(Program.LAYER_TEX), 10);
-        GL20C.glUniform1i(p.u(Program.REGION), 9);
+        // 0.16.8 (PF-ATM-2): sampler units are program state and never change, so they are set once per program (were
+        // re-sent in every call, 3-4 programs a frame)
+        if (!p.samplersSet()[0]) {
+            p.samplersSet()[0] = true;
+            GL20C.glUniform1i(p.u(Program.DEPTH), 12);
+            GL20C.glUniform1i(p.u(Program.SHAPE), 13);
+            GL20C.glUniform1i(p.u(Program.DETAIL), 14);
+            GL20C.glUniform1i(p.u(Program.WEATHER), 15);
+            GL20C.glUniform1i(p.u(Program.DH), 11);
+            GL20C.glUniform1i(p.u(Program.LAYER_TEX), 10);
+            GL20C.glUniform1i(p.u(Program.REGION), 9);
+            GL20C.glUniform1i(p.u(Program.SKY_HZ), 8);
+            if (fieldCompiled) {
+                GL20C.glUniform1i(p.u(Program.FIELD_A), 6);
+                GL20C.glUniform1i(p.u(Program.FIELD_B), 7);
+            }
+        }
         // 0.6.5: the sky's horizon colours, so far clouds fade to the colour the terrain's haze and the sky use.
-        // 0.8.0: the altocumulus as a thin volume on the tiers with a temporal resolve (45 blocks deep, 4 steps, 6 on
-        // HIGH); LOW and the blocky style keep the flat layer.
+        // 0.8.0: the altocumulus as a thin volume on the tiers with a temporal resolve (45 blocks deep; steps per tier).
         boolean altoVolume = altoVolume(quality);
-        GL20C.glUniform4f(p.u(Program.ALTO), altoVolume ? 1f : 0f, 45f, quality == AtmospheraConfig.Quality.HIGH ? 6f : 4f,
+        GL20C.glUniform4f(p.u(Program.ALTO), altoVolume ? 1f : 0f, 45f, quality.altoSteps,
                 V[V_DECK + 3] * 1.6f);
         int skyTable = com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.horizonLut();
         bind(8, GL11C.GL_TEXTURE_2D, skyTable);
-        GL20C.glUniform1i(p.u(Program.SKY_HZ), 8);
         GL20C.glUniform4f(p.u(Program.SKY_HZ_P), com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.sunAzimuth(),
                 com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.horizonAngle(), skyTable != 0 ? 1f : 0f,
                 com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.horizonExposure());
-        GL20C.glUniformMatrix4fv(p.u(Program.INV_VIEW_PROJ), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+        GL20C.glUniformMatrix4fv(p.u(Program.INV_VIEW_PROJ), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
         GL20C.glUniform4i(p.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF), quality.steps, quality.lightSteps);
         GL20C.glUniform4f(p.u(Program.FLAGS), preparedDetail ? 1f : 0f, temporal ? 1f : 0f, AtmospheraConfig.debug.get(),
                 dh ? 1f : 0f);
@@ -671,19 +762,74 @@ public final class CloudPass {
             int at = i * 4;
             GL20C.glUniform4f(p.u(V_SLOTS[i]), V[at], V[at + 1], V[at + 2], V[at + 3]);
         }
+        if (fieldCompiled) {
+            GL20C.glUniform4f(p.u(Program.FIELD_OFF), FIELD_OFF[0], FIELD_OFF[1], FIELD_OFF[2], FIELD_OFF[3]);
+            GL20C.glUniform4f(p.u(Program.FIELD_RECT), FIELD_RECT[0], FIELD_RECT[1], FIELD_RECT[2], FIELD_RECT[3]);
+        }
+    }
+
+    /** The cloud programs, as {@link #source} takes them. */
+    static final int PROG_MARCH = 0, PROG_RESOLVE = 1, PROG_COMPOSITE = 2, PROG_PROBE = 3, PROG_SHADOW = 4, PROG_MAP = 5;
+    /** 0.16.1: the {@code field_ablate} bits in order, each CloudGlsl's {@code ATMOSPHERA_FIELD_<name>} (dev only). */
+    static final String[] ABLATE = {"NO_TILT", "NO_STREET", "NO_FRAY", "NO_CONVECTION", "NO_RAYWIND", "NO_FADE", "ONLY",
+            "DISCARD"};
+
+    /**
+     * One cloud program's fragment source as the game compiles it (0.16.1: also read by the offline GLSL check in
+     * {@code tools/voxy-glsl-check}, so both build the same text). Without the field the text is that of 0.15.2.
+     *
+     * @param field  the synoptic field's path ({@code ATMOSPHERA_FIELD})
+     * @param ablate dev: parts of the field path taken out ({@link #ABLATE} bits)
+     * @param legacy dev: the 0.16.0 field path
+     */
+    static String source(int program, boolean field, int ablate, boolean legacy) {
+        StringBuilder defines = new StringBuilder();
+        if (field) {
+            defines.append("#define ATMOSPHERA_FIELD\n");
+            for (int bit = 0; bit < ABLATE.length; bit++) {
+                if ((ablate & (1 << bit)) != 0) {
+                    defines.append("#define ATMOSPHERA_FIELD_").append(ABLATE[bit]).append('\n');
+                }
+            }
+            if (legacy) {
+                defines.append("#define ATMOSPHERA_FIELD_LEGACY\n");
+            }
+            if (program == PROG_MAP) {
+                defines.append("#define ATMOSPHERA_FIELD_MAP\n");
+            }
+        }
+        // 0.17.5 (AR-14): the look lab's pieces (LookDev; every one on unless switched off in the dev properties).
+        defines.append(LookDev.defines());
+        String d = defines.toString();
+        return switch (program) {
+            // 0.17.0: String.valueOf keeps the sources out of the concatenation recipe, whose merged constants (the
+            // LOD GLSL plus the march) passed the class file's 64 KB limit for one string.
+            case PROG_MARCH -> GlslPrograms.header() + d + LodHost.GLSL + String.valueOf(CloudGlsl.MARCH);
+            case PROG_RESOLVE -> GlslPrograms.header() + CloudGlsl.RESOLVE.replace("%REPROJECT%", PostPasses.REPROJECT_GLSL);
+            case PROG_COMPOSITE -> GlslPrograms.header() + CloudGlsl.COMPOSITE;
+            case PROG_PROBE -> GlslPrograms.header() + d + CloudGlsl.PROBE;
+            case PROG_SHADOW -> GlslPrograms.header() + d + CloudGlsl.SHADOW;
+            case PROG_MAP -> GlslPrograms.header() + d + LodHost.GLSL + String.valueOf(CloudGlsl.MAP);
+            default -> throw new IllegalArgumentException("cloud program " + program);
+        };
     }
 
     private static boolean compile() {
-        String header = GlslPrograms.header() + DhBridge.GLSL;
-        march = Program.of("Atmosphera cloud march", header + CloudGlsl.MARCH);
-        resolve = Program.of("Atmosphera cloud resolve", GlslPrograms.header()
-                + CloudGlsl.RESOLVE.replace("%REPROJECT%", PostPasses.REPROJECT_GLSL),
+        fieldCompiled = FieldCompose.defined();
+        legacyCompiled = FieldDev.legacy();
+        int ablate = fieldCompiled ? FieldDev.ABLATE : 0;
+        march = Program.of("Atmosphera cloud march", source(PROG_MARCH, fieldCompiled, ablate, legacyCompiled));
+        resolve = Program.of("Atmosphera cloud resolve", source(PROG_RESOLVE, fieldCompiled, ablate, legacyCompiled),
                 "u_Low", "u_LowDepth", "u_History", "u_InvViewProj", "u_Info");
-        composite = Program.of("Atmosphera cloud composite", GlslPrograms.header() + CloudGlsl.COMPOSITE,
+        composite = Program.of("Atmosphera cloud composite", source(PROG_COMPOSITE, fieldCompiled, ablate, legacyCompiled),
                 "u_Clouds", "u_Thin", "u_LowDepth", "u_Depth", "u_InvViewProj", "u_Params");
-        probe = Program.of("Atmosphera sun cover", GlslPrograms.header() + CloudGlsl.PROBE);
-        shadow = Program.of("Atmosphera cloud shadow map", GlslPrograms.header() + CloudGlsl.SHADOW);
-        map = Program.of("Atmosphera cloud map", header + CloudGlsl.MAP);
+        probe = Program.of("Atmosphera sun cover", source(PROG_PROBE, fieldCompiled, ablate, legacyCompiled));
+        shadow = Program.of("Atmosphera cloud shadow map", source(PROG_SHADOW, fieldCompiled, ablate, legacyCompiled));
+        map = Program.of("Atmosphera cloud map", source(PROG_MAP, fieldCompiled, ablate, legacyCompiled));
+        if (fieldCompiled && (ablate != 0 || legacyCompiled)) {
+            Atmosphera.LOGGER.info("[Atmosphera] [dev] Cloud programs built with field_ablate={} legacy={}", ablate,
+                    legacyCompiled);
+        }
         if (march == null || resolve == null || composite == null || probe == null || shadow == null) {
             Atmosphera.LOGGER.error("[Atmosphera] Atmosphera clouds are off: a cloud program did not compile (see above)");
             release();
@@ -717,18 +863,25 @@ public final class CloudPass {
         CloudShadow.release();
         RegionMap.release();
         releaseMap();
+        FieldCompose.release();
+        releasePrograms();
+        if (mrtFbo != 0) {
+            com.solarbiscuit.atmosphera.lib.gpu.GpuResources.deleteFramebuffer(mrtFbo);
+            mrtFbo = 0;
+            java.util.Arrays.fill(mrtAttached, 0);
+        }
+        // 0.15.1: the shader reload tries again (a failed compile or framebuffer kept the clouds off for the session).
+        compileFailed = false;
+    }
+
+    /** The cloud programs only (0.16.0: the field's define changed); targets and maps stay. */
+    private static void releasePrograms() {
         for (Program p : new Program[] {march, resolve, composite, probe, shadow, map}) {
             if (p != null) {
                 com.solarbiscuit.atmosphera.lib.gpu.GpuResources.deleteProgram(p.id());
             }
         }
         march = resolve = composite = probe = shadow = map = null;
-        if (mrtFbo != 0) {
-            com.solarbiscuit.atmosphera.lib.gpu.GpuResources.deleteFramebuffer(mrtFbo);
-            mrtFbo = 0;
-        }
-        // 0.15.1: the shader reload tries again (a failed compile or framebuffer kept the clouds off for the session).
-        compileFailed = false;
     }
 
     private static float frac(double v) {
@@ -736,18 +889,20 @@ public final class CloudPass {
     }
 
     /** A program with its uniform locations; the common block's names come first, in this order. */
-    private record Program(int id, int[] locations) {
+    /** {@code samplersSet}: one flag, set once {@link #setCommon} gave this program its sampler units (0.16.8). */
+    private record Program(int id, int[] locations, boolean[] samplersSet) {
         static final String[] COMMON = {"u_Depth", "u_Shape", "u_Detail", "u_Weather", "atmos_DhDepth", "u_InvViewProj",
                 "u_Info", "u_Flags", "u_Camera", "u_Forward", "u_Deck", "u_Type", "u_Layers", "u_ShapeOff",
-                "u_WeatherOff", "u_Scale", "u_Block", "u_LightDir", "u_LightCol", "u_AmbTop", "u_AmbBottom", "u_Haze",
+                "u_WeatherOff", "u_Scale", "u_LightDir", "u_LightCol", "u_AmbTop", "u_AmbBottom", "u_Haze",
                 "u_Tint", "u_Probe0", "u_Probe1", "u_LayerTex", "u_March", "u_Storm", "u_Flash", "u_RegionOff",
-                "u_Local", "u_Region", "u_SkyHz", "u_SkyHzP", "u_Alto", "u_LightColHigh", "u_AmbSun", "u_Life", "u_Kinds"};
+                "u_Local", "u_Region", "u_SkyHz", "u_SkyHzP", "u_Alto", "u_LightColHigh", "u_AmbSun", "u_Life", "u_Kinds",
+                "u_FieldA", "u_FieldB", "u_FieldOff", "u_FieldRect"};
         static final int DEPTH = 0, SHAPE = 1, DETAIL = 2, WEATHER = 3, DH = 4, INV_VIEW_PROJ = 5, INFO = 6, FLAGS = 7,
                 CAMERA = 8, FORWARD = 9, DECK = 10, TYPE = 11, LAYERS = 12, SHAPE_OFF = 13, WEATHER_OFF = 14, SCALE = 15,
-                BLOCK = 16, LIGHT_DIR = 17, LIGHT_COL = 18, AMB_TOP = 19, AMB_BOTTOM = 20, HAZE = 21, TINT = 22,
-                PROBE0 = 23, PROBE1 = 24, LAYER_TEX = 25, MARCH = 26, STORM = 27, FLASH = 28, REGION_OFF = 29,
-                LOCAL = 30, REGION = 31, SKY_HZ = 32, SKY_HZ_P = 33, ALTO = 34, LIGHT_HIGH = 35, AMB_SUN = 36,
-                LIFE = 37, KINDS = 38;
+                LIGHT_DIR = 16, LIGHT_COL = 17, AMB_TOP = 18, AMB_BOTTOM = 19, HAZE = 20, TINT = 21,
+                PROBE0 = 22, PROBE1 = 23, LAYER_TEX = 24, MARCH = 25, STORM = 26, FLASH = 27, REGION_OFF = 28,
+                LOCAL = 29, REGION = 30, SKY_HZ = 31, SKY_HZ_P = 32, ALTO = 33, LIGHT_HIGH = 34, AMB_SUN = 35,
+                LIFE = 36, KINDS = 37, FIELD_A = 38, FIELD_B = 39, FIELD_OFF = 40, FIELD_RECT = 41;
 
         /** Programs built from {@link CloudGlsl#COMMON} locate the common names; others name their own. */
         static Program of(String name, String fragment, String... uniforms) {
@@ -756,7 +911,7 @@ public final class CloudPass {
                 return null;
             }
             String[] names = uniforms.length > 0 ? uniforms : COMMON;
-            return new Program(id, com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(id, names));
+            return new Program(id, com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(id, names), new boolean[1]);
         }
 
         int u(int index) {

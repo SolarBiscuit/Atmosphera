@@ -6,46 +6,55 @@ import com.solarbiscuit.atmosphera.lib.options.ChangeTier;
 
 /** {@code config/Atmosphera/atmosphera-client.toml} and the "Atmosphera" Video Settings page. */
 public final class AtmospheraConfig {
-    /** Cost tier of the cloud march. Divisor: the march runs at 1/divisor of the screen's width and height. */
+    /**
+     * Cost tier of the cloud march (0.17.0 "Billow": LOW is the HIGH of 0.16 and earlier). 0.17.1 "Billow II": every
+     * tier has LOW's look; MEDIUM and HIGH are LOW scaled up, about 4x and 8x its march work (pixels x steps):
+     * MEDIUM marches every pixel (4x the pixels of LOW's half resolution), HIGH every pixel with twice the steps. The
+     * 0.17.0 MEDIUM/HIGH (32/48 steps, 6/8 light samples, a look of their own) are in
+     * {@code Atmosphera/archive/0.17.0-cloud-styles-and-billow-look}.
+     * Divisor: the march runs at 1/divisor of the screen's width and height, and at most at {@code capLines} lines (the
+     * divisor grows on taller screens: at 4K, LOW marches 1/3 and MEDIUM and HIGH 1/2). The light march keeps 4 steps
+     * on every tier, about 190 blocks into the deck (see {@code CloudGlsl.atmosphera_lightGrowth}).
+     */
     public enum Quality {
-        /**
-         * Flat decks plus a coarse low deck, no history: for integrated GPUs. (1/6 of the resolution was tried in 0.2.5
-         * and measured no cheaper than 1/4: LOW's cost is per-pass overhead, not pixels.)
-         */
-        LOW(4, 6, 1, false, false),
-        /** Volumetric low deck at a quarter of the resolution, temporal accumulation (default). */
-        MEDIUM(4, 12, 3, true, true),
-        /** Half resolution, more steps and light samples. */
-        HIGH(2, 18, 4, true, true);
+        /** Half resolution, 18 steps, 4 light samples: the 0.16 HIGH (default). */
+        LOW(2, 720, 18, 4, 6, 6, 512, 6, true, true),
+        /** Full resolution (up to 1440 lines), 18 steps, 4 light samples: LOW at 4x the pixels. */
+        MEDIUM(1, 1440, 18, 4, 6, 6, 512, 6, true, true),
+        /** Full resolution (up to 1440 lines), 36 steps, 4 light samples: MEDIUM with twice the steps (8x LOW). */
+        HIGH(1, 1440, 36, 4, 12, 6, 512, 6, true, true);
 
         public final int divisor;
+        public final int capLines;
         public final int steps;
         public final int lightSteps;
+        /** Base steps through the volumetric altocumulus (more on long paths). */
+        public final int altoSteps;
+        /** Steps of the cloud shadow map along the sun. */
+        public final int shadowSteps;
+        public final int shadowResolution;
+        /** Steps of the cloud map for the sky view (reflections). */
+        public final int mapSteps;
         public final boolean detail;
         public final boolean temporal;
 
-        Quality(int divisor, int steps, int lightSteps, boolean detail, boolean temporal) {
+        Quality(int divisor, int capLines, int steps, int lightSteps, int altoSteps, int shadowSteps,
+                int shadowResolution, int mapSteps, boolean detail, boolean temporal) {
             this.divisor = divisor;
+            this.capLines = capLines;
             this.steps = steps;
             this.lightSteps = lightSteps;
+            this.altoSteps = altoSteps;
+            this.shadowSteps = shadowSteps;
+            this.shadowResolution = shadowResolution;
+            this.mapSteps = mapSteps;
             this.detail = detail;
             this.temporal = temporal;
         }
     }
 
-    /** Look presets, from {@code assets/atmosphera/styles/<name>.json} (resource packs can replace them). */
-    public enum Style {
-        /** Realistic, the default. */
-        ATMOSPHERA,
-        /** Softer, rounder, cheaper (fewer noise octaves). */
-        SOFT,
-        /** Vanilla-like blocks of cloud in a thin layer. */
-        BLOCKY
-    }
-
     public static AtmosConfig.FeatureSwitch clouds;
     public static AtmosOption<Quality> quality;
-    public static AtmosOption<Style> style;
     public static AtmosOption<Double> coverage;
     public static AtmosOption<Double> stratusAmount;
     public static AtmosOption<Double> altocumulusAmount;
@@ -53,6 +62,8 @@ public final class AtmospheraConfig {
     public static AtmosOption<Double> density;
     public static AtmosOption<Integer> lowBase;
     public static AtmosOption<Integer> lowThickness;
+    /** 0.17.2 (AR-11): heaped cumulus on or off (sheets, rain decks and storm clouds stay). */
+    public static AtmosOption<Boolean> lowDeck;
     public static AtmosOption<Boolean> midDeck;
     public static AtmosOption<Integer> midHeight;
     public static AtmosOption<Boolean> highDeck;
@@ -66,9 +77,11 @@ public final class AtmospheraConfig {
     public static AtmosOption<String> tint;
     public static AtmosOption<Boolean> levelCloudColor;
     public static AtmosOption<Boolean> followVanilla;
-    public static AtmosOption<Boolean> dhDepth;
+    public static AtmosOption<Boolean> dhCloudOverride;
+    public static AtmosOption<Boolean> lodDepth;
     public static AtmosOption<Integer> debug;
     public static AtmosConfig.FeatureSwitch shadows;
+    public static AtmosOption<Boolean> lodCloudShadows;
     public static AtmosOption<Boolean> marchNear;
     public static AtmosOption<Boolean> marchThirdOctave;
     public static AtmosOption<Boolean> altoVolume;
@@ -92,11 +105,14 @@ public final class AtmospheraConfig {
     public static AtmosOption<com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Detail> moonDetail;
     /** 0.12.0: marks a file whose star amount uses the 0.12.0 scale (see Atmosphera.convertStarAmount). */
     public static AtmosOption<Integer> starScale;
+    public static AtmosOption<Integer> qualityScale;
     public static AtmosOption<Integer> skyBrightnessScale;
     /** 0.13.0 "Cloud life". */
     public static AtmosOption<Double> lifeSpeed;
     public static AtmosOption<Double> cirrocumulusAmount;
     public static AtmosOption<Boolean> forecast;
+    /** 0.16.0 "Living sky": clouds from Stratos's synoptic field when the server sends one. */
+    public static AtmosOption<Boolean> fieldClouds;
     public static AtmosOption<Boolean> towersOutsideThunder;
     /** 0.14.0 "Night skies". */
     public static AtmosOption<Boolean> nightStyles;
@@ -150,11 +166,15 @@ public final class AtmospheraConfig {
         clouds = config.featureSwitch("enabled", true, "Atmosphera clouds",
                 "Replaces vanilla's clouds with Atmosphera's. Off under a shaderpack (it draws its own) and under "
                         + "Fabulous graphics.");
-        quality = config.choice("quality", Quality.MEDIUM, ChangeTier.LIVE, "Cloud quality",
-                "LOW: flat decks and a coarse low deck, for integrated GPUs. MEDIUM: volumetric clouds at a quarter "
-                        + "of the resolution, smoothed over frames. HIGH: half resolution, more detail.");
-        style = config.choice("style", Style.ATMOSPHERA, ChangeTier.LIVE, "Cloud style",
-                "ATMOSPHERA: realistic. SOFT: softer and rounder, a little cheaper. BLOCKY: vanilla-like blocks of cloud.");
+        quality = config.choice("quality", Quality.LOW, ChangeTier.LIVE, "Cloud quality",
+                "LOW: volumetric clouds at half the resolution, smoothed over frames (the HIGH of 0.16 and earlier). "
+                        + "MEDIUM: the same clouds at full resolution, sharper, about four times LOW's cost. HIGH: full "
+                        + "resolution with twice the steps, about eight times LOW's cost.");
+        config.fileOnly(true);
+        qualityScale = config.slider("quality_scale", 2, 1, 2, 1, ChangeTier.LIVE, "Cloud quality scale",
+                "Atmosphera 0.17.0 moved the cloud quality tiers up (LOW is the old HIGH); 2 marks this file as "
+                        + "converted. Leave it as it is.");
+        config.fileOnly(false);
         coverage = config.percent("coverage", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Cumulus amount",
                 "How much of the sky the low heaped clouds cover in clear weather: 50% gives scattered fair-weather "
                         + "cumulus, 100% an unbroken layer. Rain and storms add more.");
@@ -168,11 +188,15 @@ public final class AtmospheraConfig {
         cirrocumulusAmount = config.percent("cirrocumulus_amount", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Cirrocumulus amount",
                 "High rippled fields of tiny cloudlets (a mackerel sky), most often as cirrus thickens before rain.");
         lifeSpeed = config.percent("life_speed", 1.0, 0.0, 4.0, ChangeTier.LIVE, "Cloud life speed",
-                "Clouds form, grow and dissolve as they drift, each over about 10 minutes at 100% (400%: a time-lapse). "
-                        + "0% keeps every cloud as it is.");
+                "Clouds slowly swell and thin as they drift: about 10 minutes growing and 10 fading at 100% (400%: a "
+                        + "time-lapse). 0% keeps every cloud as it is.");
         forecast = config.toggle("forecast", true, ChangeTier.LIVE, "Clouds follow the forecast",
                 "With Stratos on the server, the sky builds towards the coming weather: cirrus and a mackerel sky, then a "
                         + "lowering grey deck before rain, towering cumulonimbus before a storm; after rain the deck breaks up.");
+        fieldClouds = config.toggle("field_clouds", true, ChangeTier.LIVE, "Clouds from the weather field",
+                "With Stratos on the server, the clouds come from its weather field: they drift, grow, split and turn "
+                        + "into other kinds with the weather, and every player sees the same clouds. Off: the clouds of "
+                        + "earlier versions.");
         towersOutsideThunder = config.toggle("towers_outside_thunder", true, ChangeTier.LIVE, "Towers before storms",
                 "Cumulonimbus towers and anvils grow while a storm is coming, not only once it thunders.");
         density = config.percent("density", 0.7, 0.2, 2.0, ChangeTier.LIVE, "Cloud thickness",
@@ -182,6 +206,9 @@ public final class AtmospheraConfig {
                         + "clouds and cold ones flatter ones. Off: always fair-weather clouds.");
 
         config.section("decks", "Cloud layers", "Cloud decks: heights and motion.");
+        lowDeck = config.toggle("low_deck", true, ChangeTier.LIVE, "Cumulus",
+                "Heaped low clouds, from fair-weather cumulus to towering ones. Off: none, but rain decks, stratus and "
+                        + "storm clouds still form with the weather.");
         lowBase = config.slider("low_base", 200, 120, 400, 5, ChangeTier.LIVE, "Low cloud base",
                 "World height of the base of the low clouds (vanilla clouds are at 192).");
         lowThickness = config.slider("low_thickness", 260, 40, 600, 10, ChangeTier.LIVE, "Low cloud depth",
@@ -214,8 +241,13 @@ public final class AtmospheraConfig {
         followVanilla = config.toggle("follow_vanilla_cloud_option", false, ChangeTier.LIVE,
                 "Follow vanilla cloud setting",
                 "On: Atmosphera clouds show only while vanilla's Clouds option is not OFF. Off: they always show.");
-        dhDepth = config.toggle("distant_horizons_depth", true, ChangeTier.LIVE, "Distant Horizons terrain",
-                "Clouds stop at Distant Horizons' LOD terrain (needs Distant Horizons).");
+        // 0.16.5: Distant Horizons draws its own cloud layer over Atmosphera's (lib 0.13.8 LodHostClouds)
+        dhCloudOverride = config.toggle("dh_cloud_override", true, ChangeTier.LIVE, "Hide Distant Horizons' clouds",
+                "While Atmosphera's clouds show, Distant Horizons' own clouds are hidden, and they come back when "
+                        + "Atmosphera's are off. Off: both draw. Distant Horizons' cloud setting is never changed.");
+        // 0.16.2: was distant_horizons_depth (renamed in the file by Atmosphera.renameLodDepth).
+        lodDepth = config.toggle("lod_depth", true, ChangeTier.LIVE, "LOD terrain depth",
+                "Clouds and haze stop at LOD terrain that is not in the game's depth (Distant Horizons). NeoVoxy's LODs are always in it.");
         config.groupAtEnd("advanced", "Advanced");
         debug = config.slider("debug", 0, 0, 3, 1, ChangeTier.LIVE, "Debug view",
                 "0 off, 1 transmittance, 2 march limit, 3 coverage. For testing.");
@@ -224,6 +256,10 @@ public final class AtmospheraConfig {
         shadows = config.featureSwitch("shadows", true, "Cloud shadows",
                 "Clouds shade the ground, water and distant terrain, and light pours through their gaps (with Lumis: "
                         + "on terrain, LODs, entities and in the light shafts).");
+        // 0.16.4: cloud shadows on LOD terrain without Lumis (lib 0.13.0's LOD cloud shade)
+        lodCloudShadows = config.toggle("lod_cloud_shadows", true, ChangeTier.LIVE, "Cloud shadows on LODs",
+                "Clouds shade distant LOD terrain (NeoVoxy or Distant Horizons) too, without a lighting mod. With "
+                        + "Lumis's LOD sun shading on, Lumis draws these shadows instead (never twice).");
 
         config.section("storm", "Storm clouds", "Storms and regions (0.5.0 \"Storm\"). All on by default (TOML only from 0.6.4 to 0.11.0).");
         stormShapes = config.toggle("storm_shapes", true, ChangeTier.LIVE, "Storm clouds",
@@ -263,8 +299,8 @@ public final class AtmospheraConfig {
         marchThirdOctave = config.toggle("third_octave", false, ChangeTier.LIVE, "Third scattering octave",
                 "A softer third light-scattering term that lifts deep cloud cores out of grey.");
         altoVolume = config.toggle("alto_volume", true, ChangeTier.LIVE, "Volumetric altocumulus",
-                "MEDIUM and HIGH quality: the altocumulus is a thin volume with rounded tops and shaded bases, lit like "
-                        + "the low clouds. Off: the flat layer of 0.7 and earlier (LOW always uses it).");
+                "The altocumulus is a thin volume with rounded tops and shaded bases, lit like the low clouds. Off: "
+                        + "the flat layer of 0.7 and earlier (the blocky style always uses it).");
 
         config.section("sky", "Sky", "The sky (0.3.0 \"Firmament\"): a physically based atmosphere, sun, moon and stars. Every sky "
                 + "feature is on by default and has its own switch; chance events are seeded by the day, so every player "
@@ -289,7 +325,7 @@ public final class AtmospheraConfig {
         sunSize = config.percent("sun_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Sun size",
                 "100% is a disc 1.5 degrees across (the real sun is half that; vanilla's is far larger).");
         moonSize = config.percent("moon_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Moon size",
-                "100% is a disc 2.2 degrees across.");
+                "100% is a disc 2.3 degrees across.");
         moonDetail = config.choice("moon_detail", com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Detail.HIGH, ChangeTier.LIVE,
                 "Moon detail", "Size of the moon's surface map (NASA's Lunar Reconnaissance Orbiter photos of the near side), "
                         + "for Atmosphera's own moon: HIGH 4096 (about 22 MB of video memory, sharp when zoomed in), MEDIUM "
@@ -309,16 +345,17 @@ public final class AtmospheraConfig {
         config.fileOnly(false);
         nightStyles = config.toggle("night_styles", true, ChangeTier.LIVE, "Night sky styles",
                 "Each night sky has a style from real photographs: violet, blue, teal or ember skies, most with the Milky "
-                        + "Way, rising and setting with the stars. A style lasts 14 to 28 nights (about 21), the same for "
+                        + "Way, standing still in the sky while the stars turn. A style lasts 14 to 28 nights (about 21), the same for "
                         + "everyone on a server. Off: the plain procedural night sky.");
         nightStyle = config.choice("night_style", com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Style.AUTO,
                 ChangeTier.LIVE, "Night sky style", "AUTO changes the style every few weeks; or keep one (CLASSIC: the "
                         + "procedural night sky).");
         nightStrength = config.percent("night_strength", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Night sky photo strength",
                 "How bright the photograph's sky is.");
-        nightDetail = config.choice("night_detail", com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Detail.HIGH,
-                ChangeTier.LIVE, "Night sky detail", "Size of the night sky photograph: HIGH 4096 (about 60 MB of video "
-                        + "memory), MEDIUM 2048 (15 MB), LOW 1024.");
+        nightDetail = config.choice("night_detail", com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Detail.ULTRA,
+                ChangeTier.LIVE, "Night sky detail", "Size of the night sky photograph: ULTRA up to 6144 (the photo's "
+                        + "own size, up to about 90 MB of video memory), HIGH 4096 (about 60 MB), MEDIUM 2048 (15 MB), "
+                        + "LOW 1024.");
         milkyWay = config.percent("milky_way", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Milky Way",
                 "Brightness of the faint band of the galaxy.");
         airglow = config.percent("airglow", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Airglow",
@@ -335,9 +372,9 @@ public final class AtmospheraConfig {
                 "How often the chance events come, as a multiple of each one's own chance. 100% keeps them rare.");
         config.subheading("day", "Day");
         halo = config.toggle("halo", true, ChangeTier.LIVE, "Halo",
-                "A 22-degree ring round the sun, or a bright moon, on some days with cirrus.");
+                "A faint ring about 19 degrees round the sun on some days with cirrus.");
         sunDogs = config.toggle("sun_dogs", true, ChangeTier.LIVE, "Sun dogs",
-                "Bright spots left and right of a low sun, on some days with cirrus.");
+                "Bright spots left and right of a low sun, on rare days (about 1 in 100) with cirrus.");
         circumzenithalArc = config.toggle("circumzenithal_arc", true, ChangeTier.LIVE, "Circumzenithal arc",
                 "A short rainbow-coloured arc high overhead, with the sun 5 to 31 degrees up, on a few days with cirrus.");
         greenFlash = config.toggle("green_flash", true, ChangeTier.LIVE, "Green flash",

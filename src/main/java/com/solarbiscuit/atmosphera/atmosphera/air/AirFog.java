@@ -71,8 +71,8 @@ public final class AirFog {
     private static float tH = 1f;
     private static float tM = 1f;
     private static float tWet;
-    private static int sampleCountdown;
-    private static String lastBiome = "";
+    private static long nextSample;
+    private static Holder<Biome> lastBiome;
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     private static final int[][] RING = {{0, 0}, {48, 0}, {-48, 0}, {0, 48}, {0, -48}, {34, 34}, {-34, 34}, {34, -34},
             {-34, -34}};
@@ -111,10 +111,21 @@ public final class AirFog {
                 && camera.getFluidInCamera() == FogType.NONE;
     }
 
-    /** Samples the biomes around the camera (every 10 ticks) and eases the state. Called from the colour event. */
+    /** 0.16.8: drops the left world's biome holder (lib leave-level hook). */
+    public static void forgetLevel() {
+        lastBiome = null;
+        nextSample = 0;
+    }
+
+    /**
+     * Samples the biomes around the camera (four times a second) and eases the state. Called from the colour event.
+     * 0.16.8 (PF-ATM-4, PF-X-5): by time, not every 10 frames (the old comment said ticks; at 260 fps that was 26
+     * samples of 9 biomes a second).
+     */
     private static void update(ClientLevel level, Camera camera) {
-        if (--sampleCountdown <= 0) {
-            sampleCountdown = 10;
+        long now = System.nanoTime();
+        if (now - nextSample >= 0) {
+            nextSample = now + 250_000_000L;
             float r = 0f, g = 0f, b = 0f, t = 0f, d = 0f, h = 0f, m = 0f, w = 0f;
             float sr = 0f, sg = 0f, sb = 0f, ss = 0f, sf = 0f, sh = 0f;
             BlockPos at = camera.getBlockPosition();
@@ -141,10 +152,12 @@ public final class AirFog {
                 w += water ? 1f : 0f;
             }
             // The camera's biome and its profile, logged when it changes (support logs and tests).
-            String here = level.getBiome(at).unwrapKey().map(k -> k.location().toString()).orElse("?");
-            if (!here.equals(lastBiome)) {
-                lastBiome = here;
-                AirData.Profile p = AirData.of(level.getBiome(at));
+            // 0.16.8 (PF-ATM-4): compared by holder (registry holders are unique), so no id string per sample.
+            Holder<Biome> hereBiome = level.getBiome(at);
+            if (hereBiome != lastBiome) {
+                lastBiome = hereBiome;
+                String here = hereBiome.unwrapKey().map(k -> k.location().toString()).orElse("?");
+                AirData.Profile p = AirData.of(hereBiome);
                 Atmosphera.LOGGER.info("[air] {}: tint {} fog distance {} haze {} mist {}", here, p.tint(), p.fogDistance(),
                         p.haze(), p.mist());
             }

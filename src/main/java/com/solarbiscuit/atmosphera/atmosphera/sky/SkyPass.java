@@ -64,6 +64,8 @@ public final class SkyPass {
     private static int skyViewProgram;
     private static int skyProgram;
     private static int[] viewU;
+    /** The {@code skyU} array whose program got its sampler units (0.16.8). */
+    private static int[] skySamplersFor;
     private static int[] skyU;
     private static boolean compileFailed;
     private static int transmittance;
@@ -124,6 +126,17 @@ public final class SkyPass {
                 .switchedBy(AtmospheraConfig.sky)
                 .register();
         PostPasses.register(feature, PostPasses.Stage.SKY, 0, "atmosphera_sky", SkyPass::render);
+        // 0.15.2 (integration test IT-1): the sky's programs, look-up tables, sky map and the nebula, moon and night-sky
+        // images are freed while the sky is off or no world is shown; they stayed allocated until a shader reload. The
+        // next drawn frame builds them again. Kept in the Nether and End (the feature stays on there).
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
+                (net.minecraftforge.event.TickEvent.RenderTickEvent e) -> {
+                    if (e.phase == net.minecraftforge.event.TickEvent.Phase.START && (skyProgram != 0 || skyMap != 0)
+                            && (!feature.isActive() || Minecraft.getInstance().level == null)) {
+                        release();
+                        Atmosphera.LOGGER.info("[Atmosphera] sky off: its textures were freed");
+                    }
+                });
         // 0.7.0: rainbows are drawn over the clouds, in a pass of their own at the cloud stage.
         BowPass.register(feature);
         SkySource.register(feature, new SkySource.Provider() {
@@ -453,25 +466,29 @@ public final class SkyPass {
             }
             GL20C.glUseProgram(skyProgram);
             int[] u = skyU;
-            GL20C.glUniform1i(u[0], 13);
-            GL20C.glUniform1i(u[1], 14);
-            GL20C.glUniform1i(u[2], 15);
-            GL20C.glUniform1i(u[3], 11);
-            GL20C.glUniform1i(u[4], 10);
-            GL20C.glUniform1i(u[22], 6);
-            GL20C.glUniform1i(u[23], 7);
-            GL20C.glUniform1i(u[24], 8);
-            GL20C.glUniform1i(u[29], 9);
+            // 0.16.8 (PF-ATM-2): sampler units once per compiled program (the locations array is new per compile)
+            if (skySamplersFor != u) {
+                skySamplersFor = u;
+                GL20C.glUniform1i(u[0], 13);
+                GL20C.glUniform1i(u[1], 14);
+                GL20C.glUniform1i(u[2], 15);
+                GL20C.glUniform1i(u[3], 11);
+                GL20C.glUniform1i(u[4], 10);
+                GL20C.glUniform1i(u[22], 6);
+                GL20C.glUniform1i(u[23], 7);
+                GL20C.glUniform1i(u[24], 8);
+                GL20C.glUniform1i(u[29], 9);
+                GL20C.glUniform1i(u[31], 5);
+            }
             GL20C.glUniform4f(u[30], pack ? 0f : MoonMap.width(), MoonMap.fade(), 0f, 0f);
-            GL20C.glUniform1i(u[31], 5);
-            GL20C.glUniform4fv(u[32], stack.floats(PHOTO_U));
-            GL20C.glUniform4fv(u[25], stack.floats(NEB_U));
+            GL20C.glUniform4fv(u[32], PHOTO_U);
+            GL20C.glUniform4fv(u[25], NEB_U);
             GL20C.glUniform4f(u[26], turnCos, turnSin, shown, 0f);
             GL20C.glUniform4f(u[27], pack ? packDisc() : 1f, 0f, 0f, 0f);
             // 0.10.0: the stars' twinkle on the smoothed world clock (wrapped every 6 hours).
             GL20C.glUniform4f(u[28], (float) (com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) % 21600.0),
                     AtmospheraConfig.twinkle.get().floatValue(), AtmospheraConfig.twinkleSpeed.get().floatValue(), 0f);
-            GL20C.glUniformMatrix4fv(u[5], false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+            GL20C.glUniformMatrix4fv(u[5], false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             float sx = SunSource.dirX();
             float sz = SunSource.dirZ();
             lastExposure = exposure(sunY);
@@ -480,7 +497,8 @@ public final class SkyPass {
                     - SkyModel.RG * SkyModel.RG, 0.0)) / radius));
             GL20C.glUniform4f(u[6], radius, sunY, lastSunAzimuth, lastExposure);
             float sunRadius = (float) Math.toRadians(0.75 * AtmospheraConfig.sunSize.get());
-            float moonRadius = (float) Math.toRadians(1.1 * AtmospheraConfig.moonSize.get());
+            // 0.16.7 (AR-1): 5% larger (1.155 degrees at 100%, was 1.1).
+            float moonRadius = (float) Math.toRadians(1.155 * AtmospheraConfig.moonSize.get());
             GL20C.glUniform4f(u[7], sx, sunY, sz, sunRadius);
             GL20C.glUniform4f(u[8], -sx, -sunY, -sz, moonRadius);
             int phase = eclipse ? 0 : level.getMoonPhase();
@@ -506,11 +524,11 @@ public final class SkyPass {
             GL20C.glUniform4f(u[15], 0f, 0f, events ? 1f : 0f, 0f);
             // The eclipse is part of the moon (u_Fx[4]), so the block goes up whenever anything in it is set.
             if (events || eclipse) {
-                GL20C.glUniform4fv(u[17], stack.floats(SkyEvents.FX));
-                GL20C.glUniform4fv(u[18], stack.floats(SkyEvents.DOGS));
-                GL20C.glUniform4fv(u[19], stack.floats(SkyEvents.PILLAR));
-                GL20C.glUniform4fv(u[20], stack.floats(SkyEvents.PILLAR_COL));
-                GL20C.glUniform4fv(u[21], stack.floats(SkyEvents.METEOR));
+                GL20C.glUniform4fv(u[17], SkyEvents.FX);
+                GL20C.glUniform4fv(u[18], SkyEvents.DOGS);
+                GL20C.glUniform4fv(u[19], SkyEvents.PILLAR);
+                GL20C.glUniform4fv(u[20], SkyEvents.PILLAR_COL);
+                GL20C.glUniform4fv(u[21], SkyEvents.METEOR);
                 eventsUploaded = true;
             } else if (eventsUploaded) {
                 // Once, when the last one has faded: clear the block (the moon reads the eclipse row every frame).

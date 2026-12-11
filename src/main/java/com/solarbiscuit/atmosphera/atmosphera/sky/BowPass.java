@@ -80,7 +80,7 @@ public final class BowPass {
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, scene.depthTexture());
             GL20C.glUseProgram(PROGRAM.id());
             GL20C.glUniform1i(PROGRAM.u(0), 12);
-            GL20C.glUniformMatrix4fv(PROGRAM.u(1), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+            GL20C.glUniformMatrix4fv(PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // The bow's axis points away from its light: from the sun by day, from the moon (opposite the sun) by night.
             GL20C.glUniform4f(PROGRAM.u(2), SunSource.dirX() * sign, SunSource.dirY() * sign, SunSource.dirZ() * sign,
                     (byMoon ? moonbow * 0.4f : rainbow) * lit);

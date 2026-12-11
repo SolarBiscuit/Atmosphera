@@ -321,7 +321,7 @@ final class SkyGlsl {
             // 0.14.0: how much of this pixel the night sky photo covers (set before sky_stars).
             float sky_photoMask = 0.0;
 
-            // 0.14.0 "Night skies": the style's photograph on the sky dome, a gnomonic patch in the stars' frame (a photo is
+            // 0.14.0 "Night skies": the style's photograph on the sky dome, a gnomonic patch (0.17.2: fixed in the sky, in the world frame; it was in the stars' frame) (a photo is
             // a gnomonic projection, so it lies on the dome undistorted), feathered at its edges, most at its bottom (where
             // the horizon was cut away). rgb: its light (display values), a: coverage.
             vec4 sky_photo(vec3 c, float pix) {
@@ -400,7 +400,8 @@ final class SkyGlsl {
                 }
                 // 0.14.0: the photo has its own stars; the drawn ones thin inside it.
                 star *= 1.0 - 0.3 * sky_photoMask;
-                float visible = night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.85 * u_Look.z);
+                // 0.16.7 (AR-3): rain takes half the stars (was 0.85); the clouds hide them where the deck is closed.
+                float visible = night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
                 return (star * u_Stars.x * 0.6 + milky) * visible;
             }
 
@@ -536,12 +537,14 @@ final class SkyGlsl {
                 vec3 add = vec3(0.0);
                 vec3 src = u_Fx[5].xyz;
                 float cosA = dot(dir, src);
-                if (u_Fx[0].x > 0.0 && cosA > 0.82 && cosA < 0.945) {
-                    // The 22 degree halo: a sharp inner edge, red inside (21.7 degrees) to blue (22.4), fading slowly outwards.
+                if (u_Fx[0].x > 0.0 && cosA > 0.86 && cosA < 0.952) {
+                    // The halo: a sharp inner edge, red inside to blue, fading slowly outwards. 0.17.2 (AR-12): 19
+                    // degrees (was the true 22: 18.7 red to 19.3 blue, 0.86 of the old radius) and a quarter fainter,
+                    // so the ring reads lighter against the sky.
                     float a = acos(cosA);
-                    vec3 inner = smoothstep(vec3(0.3735, 0.3787, 0.3857), vec3(0.3822, 0.3875, 0.3962), vec3(a));
-                    float outer = exp(-max(a - 0.384, 0.0) / 0.05);
-                    add += inner * outer * vec3(1.0, 0.97, 0.94) * (0.35 * u_Fx[0].x * u_Fx[5].w);
+                    vec3 inner = smoothstep(vec3(0.3226, 0.3270, 0.3331), vec3(0.3301, 0.3346, 0.3422), vec3(a));
+                    float outer = exp(-max(a - 0.3316, 0.0) / 0.043);
+                    add += inner * outer * vec3(1.0, 0.97, 0.94) * (0.2625 * u_Fx[0].x * u_Fx[5].w);
                 }
                 if (u_Fx[0].y > 0.0) {
                     // Sun dogs: a bright spot at the sun's height on each side, red towards the sun, with a white tail away from it.
@@ -769,16 +772,17 @@ final class SkyGlsl {
                     // Celestial frame: the sky turns with the sun about the world's z axis, as vanilla's sun and stars do
                     // (u_Stars.z, w: cosine and sine of the rotation, from Java).
                     vec3 cel = vec3(dir.x * u_Stars.z + dir.y * u_Stars.w, -dir.x * u_Stars.w + dir.y * u_Stars.z, dir.z);
-                    vec4 photo = sky_photo(cel, mapMode ? 0.05 : u_Fog.w);
+                    // 0.17.2 (AR-13): the photo stands still in the sky (world frame); the stars keep turning over it.
+                    vec4 photo = sky_photo(dir, mapMode ? 0.05 : u_Fog.w);
                     // Low on the horizon it fades into the haze; a bright moon washes it out a little.
-                    photo.a *= smoothstep(-0.02, 0.2, dir.y) * (1.0 - 0.85 * u_Look.z);
+                    photo.a *= smoothstep(-0.02, 0.2, dir.y) * (1.0 - 0.5 * u_Look.z);
                     sky_photoMask = photo.a;
                     vec3 photoLight = photo.rgb * (1.0 - 0.2 * u_MoonPhase.y);
                     col += (mix(nightSky * (0.6 + 0.4 * (1.0 - above)), photoLight, photo.a) + airglow) * night;
                     float crowd = 0.0;
                     vec3 nebLight = vec3(0.0);
                     if (u_NebFrame.z > 0.5) {
-                        // 0.10.0: the nebula frame turns at a tenth of the sky's rate. Also in the water reflection
+                        // 0.10.0: the nebula frame (0.16.7: fixed, no turn; the uniform stays). Also in the water reflection
                         // map (blurred by its coarse pixel), so water reflects them.
                         vec3 nc = vec3(dir.x * u_NebFrame.x + dir.y * u_NebFrame.y, -dir.x * u_NebFrame.y + dir.y * u_NebFrame.x, dir.z);
                         float pix = mapMode ? 0.05 : u_Fog.w;
@@ -789,7 +793,7 @@ final class SkyGlsl {
                         if (u_NebFrame.z > 2.5) {
                             nebLight += sky_nebula(nc, 2, u_Nebula2, pix) + sky_nebulaGlow(nc, 2);
                         }
-                        nebLight *= night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.85 * u_Look.z);
+                        nebLight *= night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
                     }
                     if (!mapMode) {
                         // The image has its own stars: the sky's stars thin out where the nebula is bright.
@@ -804,7 +808,8 @@ final class SkyGlsl {
                 }
                 // By day the moon is pale (the sky's light lies over it).
                 if (!mapMode) {
-                    col += sky_moon(dir, night) * (1.0 - 0.7 * rain) * mix(0.3, 1.0, night);
+                    // 0.16.7 (AR-3): rain takes 0.45 of the moon (was 0.7), as the stars, so it shows in gaps of the deck.
+                    col += sky_moon(dir, night) * (1.0 - 0.45 * rain) * mix(0.3, 1.0, night);
                 }
                 col = sky_saturate(col, u_Look.x);
                 if (mapMode && u_Map.y > 0.5) {

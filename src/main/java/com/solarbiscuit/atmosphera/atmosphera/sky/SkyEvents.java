@@ -106,7 +106,8 @@ public final class SkyEvents {
     private static int moonPhase;
     private static float cold;
     private static float targetCold;
-    private static int coldCountdown;
+    /** 0.16.8 (PF-X-5): the next biome sample (System.nanoTime); was every 40 frames, so it grew with FPS. */
+    private static long nextColdSample;
     private static float rainLevel;
     private static float prevRain;
 
@@ -249,7 +250,7 @@ public final class SkyEvents {
         boolean day = sunY > 0.02f;
         boolean night = sunY < -0.2f;
         return switch (effect) {
-            case HALO -> day || sunY < -0.15f ? null : "the sun or the moon well above the horizon";
+            case HALO -> day ? null : "the sun above the horizon (0.17.2: no halo round the moon)";
             case SUN_DOGS -> sunY > 0.03f && sunY < 0.6f ? null : "a sun lower than about 35 degrees";
             case CIRCUMZENITHAL_ARC -> sunY > 0.08f && sunY < 0.52f ? null : "a sun between 5 and 31 degrees up";
             case GREEN_FLASH -> "the moment the sun's top edge touches the horizon (it shows by itself then)";
@@ -333,7 +334,7 @@ public final class SkyEvents {
         boolean fresh = level != lastLevel;
         if (fresh) {
             lastLevel = level;
-            coldCountdown = 0;
+            nextColdSample = 0L;
             cold = -1f;
             bowSeconds = 0f;
             pillarCountdown = 0;
@@ -357,8 +358,9 @@ public final class SkyEvents {
         boolean clouds = com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass.drawing();
         float cirrus = clouds ? CloudWeather.cirrusCover() : 0.4f;
 
-        if (--coldCountdown <= 0) {
-            coldCountdown = 40;
+        long now = System.nanoTime();
+        if (now - nextColdSample >= 0L) {
+            nextColdSample = now + 500_000_000L;
             BlockPos pos = BlockPos.containing(cam.x, Math.min(cam.y, level.getMaxBuildHeight() - 1), cam.z);
             Biome biome = level.getBiome(pos).value();
             targetCold = biome.getPrecipitationAt(pos) == Biome.Precipitation.SNOW ? 1f
@@ -374,12 +376,12 @@ public final class SkyEvents {
 
         // ---- 0.7.0 "Optics": ice crystals in cirrus, around the sun or a bright moon. ----
         float veil = smoothstep(0.2f, 0.5f, cirrus) * clear;
-        boolean haloMoon = sunY < -0.15f;
-        float haloLight = haloMoon ? smoothstep(0.15f, 0.3f, -sunY) * smoothstep(0.6f, 0.9f, moonLight)
-                : smoothstep(0.05f, 0.2f, sunY);
+        // 0.17.2 (AR-12): round the sun only (it formed round a bright moon too).
+        float haloLight = smoothstep(0.05f, 0.2f, sunY);
         set(Effect.HALO, AtmospheraConfig.halo.get(), lucky(Effect.HALO, day, dim, 0, 0.15f * frequency) ? veil : 0f, haloLight);
         float dogSun = smoothstep(0.02f, 0.1f, sunY) * (1f - smoothstep(0.5f, 0.62f, sunY));
-        set(Effect.SUN_DOGS, AtmospheraConfig.sunDogs.get(), lucky(Effect.SUN_DOGS, day, dim, 0, 0.08f * frequency) ? veil : 0f,
+        // 0.16.6: 1% of days (was 8%): sun dogs are a rare sight.
+        set(Effect.SUN_DOGS, AtmospheraConfig.sunDogs.get(), lucky(Effect.SUN_DOGS, day, dim, 0, 0.01f * frequency) ? veil : 0f,
                 dogSun);
         float czaSun = smoothstep(0.07f, 0.15f, sunY) * (1f - smoothstep(0.48f, 0.53f, sunY));
         set(Effect.CIRCUMZENITHAL_ARC, AtmospheraConfig.circumzenithalArc.get(),
@@ -524,6 +526,11 @@ public final class SkyEvents {
         fx[3] = strength[Effect.GREEN_FLASH.ordinal()];
         // u_Fx5: the halo's light (the sun, or the moon at night), w its brightness.
         boolean moon = sunY < -0.15f;
+        // 0.17.4 (AR-12): never round the moon. A halo still easing out after a jump of time (/time set night,
+        // sleeping) followed the light to the moon for a few seconds (measured 2026-12-11).
+        if (moon) {
+            fx[0] = 0f;
+        }
         float sign = moon ? -1f : 1f;
         fx[20] = sx * sign;
         fx[21] = sunY * sign;
@@ -657,8 +664,9 @@ public final class SkyEvents {
                 nebulaCount = k + 1;
             }
             fx[8] = nebulaCount > 0 ? bright : 0f;
-            // The frame's turn now: a tenth of the sky's, from midnight.
-            nebulaTurn = 0.1f * (level.getSunAngle(partial) - (float) Math.PI);
+            // 0.16.7 (AR-2): no turn, so the nebulae stay put against the land through the night (they turned at a
+            // tenth of the sky's rate from midnight, about 18 degrees a night, the way the moon goes).
+            nebulaTurn = 0f;
             logNebulae(day);
         }
 

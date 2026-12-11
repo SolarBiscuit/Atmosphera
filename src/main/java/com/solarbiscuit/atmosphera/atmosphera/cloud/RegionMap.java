@@ -47,6 +47,17 @@ final class RegionMap {
     private static int row;
     private static boolean filled;
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    /**
+     * 0.15.2 (integration test IT-3): once the map is full, two rows are refreshed every 125 ms (the whole map in about
+     * 4 s) instead of every frame, and the lift, blur and upload run only after a refresh or a change of the upwind
+     * cell. Every frame cost 128 biome lookups (about 1.3 MB/s of allocation in them), a 5x5 blur of three maps and an
+     * upload. A recentre still fills two rows a frame until the map is full.
+     */
+    private static final long REFRESH_NS = 125_000_000L;
+    private static long nextRefreshNs;
+    private static int lastUpX = Integer.MIN_VALUE;
+    private static int lastUpZ = Integer.MIN_VALUE;
+    private static int uploadedTexture;
 
     private RegionMap() {
     }
@@ -81,10 +92,16 @@ final class RegionMap {
             create();
         }
         boolean follow = AtmospheraConfig.weather.get();
-        for (int r = 0; r < ROWS_PER_FRAME; r++) {
+        long nowNs = System.nanoTime();
+        boolean refresh = !filled || nowNs - nextRefreshNs >= 0;
+        // 0.16.8 (PF-ATM-9): whether a refreshed row changed; once filled, an unchanged refresh (a still camera over the
+        // same biomes) skips the lift, the three blurs and the upload (were all redone 8 times a second)
+        boolean changed = !filled;
+        for (int r = 0; refresh && r < ROWS_PER_FRAME; r++) {
             int z = row;
             for (int x = 0; x < SIZE; x++) {
                 int i = z * SIZE + x;
+                float oldHeight = HEIGHT[i], oldDry = DRY[i], oldCold = COLD[i];
                 int wx = (int) ((originX + x + 0.5f) * CELL);
                 int wz = (int) ((originZ + z + 0.5f) * CELL);
                 if (level.hasChunk(wx >> 4, wz >> 4)) {
@@ -101,6 +118,8 @@ final class RegionMap {
                     DRY[i] = camDry;
                     COLD[i] = camCold;
                 }
+                changed |= Float.floatToIntBits(oldHeight) != Float.floatToIntBits(HEIGHT[i]) || oldDry != DRY[i]
+                        || oldCold != COLD[i];
             }
             row = (row + 1) % SIZE;
             if (row == 0) {
@@ -111,6 +130,15 @@ final class RegionMap {
         // wind over two cells (128 blocks), a slope of 1:4 or more saturating.
         int upX = Math.round(-windX * 2f);
         int upZ = Math.round(-windZ * 2f);
+        if (refresh) {
+            nextRefreshNs = nowNs + REFRESH_NS;
+        }
+        if ((!refresh || !changed) && upX == lastUpX && upZ == lastUpZ && uploadedTexture == texture) {
+            return;
+        }
+        lastUpX = upX;
+        lastUpZ = upZ;
+        uploadedTexture = texture;
         for (int z = 0; z < SIZE; z++) {
             for (int x = 0; x < SIZE; x++) {
                 int i = z * SIZE + x;
@@ -158,6 +186,7 @@ final class RegionMap {
         }
         filled = false;
         row = 0;
+        uploadedTexture = 0;
     }
 
     /** Separable box blur of {@code src} (radius {@link #BLUR}, clamped at the map's edge) into channel {@code ch} of

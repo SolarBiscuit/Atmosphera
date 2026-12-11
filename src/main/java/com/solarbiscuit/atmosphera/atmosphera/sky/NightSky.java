@@ -38,8 +38,9 @@ import java.util.concurrent.CompletableFuture;
 /**
  * 0.14.0 "Night skies": night-sky styles from photographs (docs/Ideas/sky images, prepared by
  * tools/nightsky/prep_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}). A
- * style colours the whole night sky (its photo's edge colour) and lays its photo on the sky dome as one large patch in
- * the stars' frame, so it rises and sets with them; the procedural stars stay on top, thinned inside it.
+ * style colours the whole night sky (its photo's edge colour) and lays its photo on the sky dome as one large patch;
+ * the procedural stars stay on top, thinned inside it. 0.17.2 (AR-13): the patch stands still in the sky (upright, at a
+ * hashed bearing, 40 to 55 degrees up) instead of rising and setting with the stars, and it is about 20% larger.
  * <p>
  * A style lasts 14 to 28 nights (about 21), changing at noon; which and how long come from a hash of the dimension
  * and the period's number, so every player on a server sees the same sky. The option "Night sky style" forces one.
@@ -60,7 +61,7 @@ public final class NightSky {
 
     /** Photo detail: the photo's largest side. */
     public enum Detail {
-        LOW(1024), MEDIUM(2048), HIGH(4096);
+        LOW(1024), MEDIUM(2048), HIGH(4096), ULTRA(6144);
 
         final int maxSide;
 
@@ -100,7 +101,7 @@ public final class NightSky {
     /** Cache of the period walk: the period containing night {@code cacheNight}. */
     private static long cacheNight = Long.MIN_VALUE;
     private static long cacheSeed;
-    /** The patch's placement in the stars' frame for the current period: centre, long axis. */
+    /** The patch's placement on the sky dome (world frame) for the current period: centre, long axis. */
     private static final float[] CENTRE = new float[3];
     private static final float[] AXIS = new float[3];
 
@@ -212,40 +213,43 @@ public final class NightSky {
     }
 
     /**
-     * Where the period's photo stands: in the stars' frame, the sky overhead at midnight is (0, -1, 0); the centre
-     * leans 15 to 35 degrees north or south and up to 20 degrees towards east or west, and the long side turns.
+     * Where the period's photo stands. 0.17.2 (AR-13): fixed on the sky dome (world frame, y up), no longer in the stars'
+     * frame: the centre at a hashed bearing, 40 to 55 degrees up, the photo upright (its top towards the zenith, its
+     * bottom, where the horizon was cut away, towards the horizon). The same hash for every player. Uses the loaded
+     * photo's shape (landscape or portrait); {@link #uniforms} places it again once the photo is in.
      */
     private static void placeFor(ClientLevel level, int k) {
         long h = mix(dimHash(level) * 31L + k * 0xD6E8FEB86659FD93L);
-        double tilt = Math.toRadians(15 + 20 * unit(h));
-        double side = unit(mix(h + 1)) < 0.5 ? -1.0 : 1.0;
-        double hour = Math.toRadians(-20 + 40 * unit(mix(h + 2)));
-        double x = Math.sin(hour);
-        double z = side * Math.tan(tilt);
-        double y = -1.0;
-        double len = Math.sqrt(x * x + y * y + z * z);
-        CENTRE[0] = (float) (x / len);
-        CENTRE[1] = (float) (y / len);
-        CENTRE[2] = (float) (z / len);
-        // A long axis in the tangent plane, turned by a hashed angle.
-        double turn = Math.PI * unit(mix(h + 3));
-        // 0.15.1: plain locals (this runs every frame while a style is forced; it made three arrays each time).
-        double d = CENTRE[0];
-        double t1x = 1.0 - d * CENTRE[0];
-        double t1y = -d * CENTRE[1];
-        double t1z = -d * CENTRE[2];
-        double l1 = Math.sqrt(t1x * t1x + t1y * t1y + t1z * t1z);
-        t1x /= l1;
-        t1y /= l1;
-        t1z /= l1;
-        double t2x = CENTRE[1] * t1z - CENTRE[2] * t1y;
-        double t2y = CENTRE[2] * t1x - CENTRE[0] * t1z;
-        double t2z = CENTRE[0] * t1y - CENTRE[1] * t1x;
-        double cos = Math.cos(turn);
-        double sin = Math.sin(turn);
-        AXIS[0] = (float) (cos * t1x + sin * t2x);
-        AXIS[1] = (float) (cos * t1y + sin * t2y);
-        AXIS[2] = (float) (cos * t1z + sin * t2z);
+        double bearing = 2.0 * Math.PI * unit(h);
+        double elevation = Math.toRadians(40 + 15 * unit(mix(h + 1)));
+        double ce = Math.cos(elevation);
+        CENTRE[0] = (float) (ce * Math.sin(bearing));
+        CENTRE[1] = (float) Math.sin(elevation);
+        CENTRE[2] = (float) (ce * Math.cos(bearing));
+        orient();
+    }
+
+    /** The long axis for the photo's shape: upright, its top towards the zenith (0.17.2). */
+    private static void orient() {
+        // "Up" on the photo: the zenith in the tangent plane at the centre.
+        double ux = -CENTRE[0] * CENTRE[1];
+        double uy = 1.0 - CENTRE[1] * CENTRE[1];
+        double uz = -CENTRE[2] * CENTRE[1];
+        double ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
+        ux /= ul;
+        uy /= ul;
+        uz /= ul;
+        if (width >= height) {
+            // Landscape: the long axis is horizontal (up x centre), so that centre x axis, the photo's top, is up.
+            AXIS[0] = (float) (uy * CENTRE[2] - uz * CENTRE[1]);
+            AXIS[1] = (float) (uz * CENTRE[0] - ux * CENTRE[2]);
+            AXIS[2] = (float) (ux * CENTRE[1] - uy * CENTRE[0]);
+        } else {
+            // Portrait: the long axis is the photo's height, pointing to its top.
+            AXIS[0] = (float) ux;
+            AXIS[1] = (float) uy;
+            AXIS[2] = (float) uz;
+        }
     }
 
     /** 0.15.1: the dimension id's string hash, kept per dimension key (the id string was built every frame). */
@@ -291,8 +295,9 @@ public final class NightSky {
         out[0] = CENTRE[0];
         out[1] = CENTRE[1];
         out[2] = CENTRE[2];
-        // 30% larger than the lens saw: the soft edge takes the outer part.
-        out[3] = (float) (1.0 / Math.tan(Math.toRadians(Math.min(150.0, m.fov() * 1.3) * 0.5)));
+        // Larger than the lens saw: the soft edge takes the outer part. 0.17.2 (AR-13): 1.55 times (was 1.3).
+        out[3] = (float) (1.0 / Math.tan(Math.toRadians(Math.min(150.0, m.fov() * 1.55) * 0.5)));
+        orient();
         out[4] = AXIS[0];
         out[5] = AXIS[1];
         out[6] = AXIS[2];

@@ -8,7 +8,7 @@ Clouds, sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosph
 weather-driven, volumetric clouds that look like a shaderpack's, at about the cost of vanilla's, **without a
 shaderpack**. Later releases add the rest of the sky (see the roadmap).
 
-**Current version: 0.15.1** (needs AtmospheraLib 0.11.0 or newer).
+**Current version: 0.17.4** (needs AtmospheraLib 0.14.0 or newer).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
 > their own clouds) and under Fabulous graphics.
@@ -23,8 +23,19 @@ shaderpack**. Later releases add the rest of the sky (see the roadmap).
 - **Distant terrain.** NeoVoxy and Voxy LODs hide the clouds behind them; Distant Horizons too (not yet tested in
   game).
 - **Works with Lumis.** Lumis draws no clear-sky light rays or lens flare through Atmosphera's clouds.
-- **Styles:** ATMOSPHERA (realistic, default), SOFT, BLOCKY (vanilla-like cells). Resource packs can replace them
-  (`assets/atmosphera/styles/*.json`).
+- **One look, three costs (0.17.1).** The clouds have a single realistic style; a resource pack can replace it
+  (`assets/atmosphera/styles/atmosphera.json`). MEDIUM and HIGH draw the same clouds as LOW, sharper (see "Cost").
+  The SOFT and BLOCKY styles were removed in 0.17.1.
+
+## Added in 0.17.2 to 0.17.4
+- **Steady clouds under the weather field.** With Stratos, clouds no longer swell and shrink back every few seconds
+  (the cloud streets' rows slid with every small turn of the wind, and the towers' lean followed every gust). Clouds
+  grow for about 10 minutes and fade for 10, and change shape only a little as they do.
+- **Cumulus switch.** "Cumulus" in Cloud layers turns the heaped low clouds off; rain decks, stratus and storm clouds
+  still form with the weather.
+- **Halo.** A faint ring about 19 degrees round the sun on some days with cirrus, never round the moon.
+- **Night photo.** The night-sky style's photograph stands still in the sky, upright, larger (1.55 times its angle)
+  and sharper (up to 6144 px; "Night sky detail" ULTRA, about 90 MB of video memory, HIGH 4096 for smaller GPUs).
 
 ## Added in 0.4.0 to 0.6.0
 Released together as 0.6.0; 0.6.1 fixes an AMD driver crash and 0.6.2-0.6.3 have the audit fixes. Every feature has its own
@@ -73,18 +84,20 @@ switch and is on by default.
 - The resource pack's sun and moon are on by default for new settings.
 
 ## Cost
-One post pass at a fraction of the screen's resolution, smoothed over frames.
+One post pass at a fraction of the screen's resolution, smoothed over frames. Every tier draws the same clouds;
+the higher tiers are sharper.
 
-| Quality | Resolution | Target GPU time (1440p) |
-|---|---|---|
-| LOW | 1/4, no history | ≤ 0.05 ms |
-| MEDIUM (default) | 1/4, temporal | ≤ 0.15 ms |
-| HIGH | 1/2, temporal | ≤ 0.25 ms |
+| Quality | Resolution | March steps | Cloud GPU time (1440p, measured) |
+|---|---|---|---|
+| LOW (default) | 1/2 (up to 720 lines), temporal | 18 | 0.39 ms |
+| MEDIUM | full (up to 1440 lines), temporal | 18 | 1.19 ms (3.0x LOW) |
+| HIGH | full (up to 1440 lines), temporal | 36 | 1.96 ms (5.0x LOW) |
 
-These are targets; they are **not yet measured**. Only AMD hardware has been tested.
+Measured on 0.17.1 (2026-12-10), two runs per tier, cumulus at noon over the sea, on one AMD GPU (the only hardware
+tested so far). The cloud time includes the march, the temporal resolve and the composite.
 
 ## Install
-1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.11.0 or newer.
+1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.12.0 or newer.
 2. Put the Atmosphera jar in `mods/`.
 3. Options are on the "Atmosphera (clouds)" page in Video Settings (with Xenon or Embeddium), and in
    `config/Atmosphera/atmosphera-client.toml`.
@@ -98,7 +111,7 @@ These are targets; they are **not yet measured**. Only AMD hardware has been tes
 | 0.3.0 "Firmament" | Atmosphera's own sky: scattering, sun and moon, stars, twilight (built) |
 | 0.4.0 "Mirror" | Clouds in Torrente's water reflections (built) |
 | 0.5.0 "Storm" | Anvils, rain shafts, lightning inside clouds, clouds on mountains (built) |
-| 0.6.0 "Air" | Biome fog and haze (built; 0.4.0 to 0.6.0 released together as 0.6.x, current 0.6.3) |
+| 0.6.0 "Air" | Biome fog and haze (built; 0.4.0 to 0.6.0 released together as 0.6.x, last 0.6.3) |
 | 0.7.0 "Optics" | Halos, sun dogs, rainbows, the green flash |
 | 0.8.0 "Night" | Aurora, Aurora Australis (0.12.0), noctilucent clouds, meteors |
 

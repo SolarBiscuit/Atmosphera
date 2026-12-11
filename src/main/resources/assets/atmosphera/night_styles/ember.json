@@ -1,14 +1,14 @@
 {
   "image": "atmosphera:textures/night/ember.jpg",
-  "width": 4096,
-  "height": 1491,
+  "width": 4511,
+  "height": 1642,
   "fov": 100,
   "tint": [
     0.1289,
     0.1164,
     0.1538
   ],
-  "exposure": 1.0602,
+  "exposure": 1.0601,
   "milky_way": true,
   "weight": 1.0,
   "source": "zoltan-tasi-b3PuuRU8IPc-unsplash.jpg"

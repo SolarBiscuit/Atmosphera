@@ -63,7 +63,7 @@ public final class MoonOverlay {
                 return;
             }
             GL20C.glUseProgram(PROGRAM.id());
-            GL20C.glUniformMatrix4fv(PROGRAM.u(0), false, ctx.invViewProjection().get(stack.mallocFloat(16)));
+            GL20C.glUniformMatrix4fv(PROGRAM.u(0), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             GL20C.glUniform4f(PROGRAM.u(1), -SunSource.dirX(), -SunSource.dirY(), -SunSource.dirZ(), 0f);
             GL20C.glUniform4f(PROGRAM.u(2), TINT[0], TINT[1], TINT[2], 0f);
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
