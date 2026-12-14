@@ -226,9 +226,15 @@ public final class CloudWeather {
         float cirrus = AtmospheraConfig.cirrusAmount.get().floatValue();
         float clear = clamp01(style.coverage() * amount * (1f - 0.55f * dryness) + 0.2f * Math.max(stratus - 1f, 0f));
         // 0.6.4: steady rain is an overcast deck with thinner, brighter patches (0.92); a downpour closes it (0.95).
-        coverage = clamp01(clear + rain * (0.78f + 0.17f * heavy - clear) + thunder * 0.03f + 0.05f * rain * Math.max(kind, 0f));
-        stratiform = clamp01(rain * (1f - thunder) * (0.6f + 0.3f * heavy)
-                + (coldness * 0.35f * Math.min(stratus, 1f) + 0.45f * Math.max(stratus - 1f, 0f)) * (1f - thunder));
+        // 0.17.7 (AR-16): the Nimbostratus switch takes the rain deck (its cover and its sheet); the Stratus switch the
+        // dry-weather sheets.
+        float rainDeck = AtmospheraConfig.nimbostratus.get() ? rain : 0f;
+        float dryStratus = AtmospheraConfig.stratus.get() ? 1f : 0f;
+        coverage = clamp01(clear + rainDeck * (0.78f + 0.17f * heavy - clear) + thunder * 0.03f
+                + 0.05f * rainDeck * Math.max(kind, 0f));
+        stratiform = clamp01(rainDeck * (1f - thunder) * (0.6f + 0.3f * heavy)
+                + dryStratus * (coldness * 0.35f * Math.min(stratus, 1f) + 0.45f * Math.max(stratus - 1f, 0f))
+                * (1f - thunder));
         // 0.13.0 "Cloud life": the forecast builds the sky ahead of rain (cirrus, then cirrocumulus, an altostratus veil,
         // stratus and nimbostratus; towers before a storm), and the deck breaks into stratocumulus after it.
         forecast(level, dt, followWeather, heavy);
@@ -237,11 +243,15 @@ public final class CloudWeather {
         // a black lid over the whole sky. Day storms stay closed; the cap eases in over dusk (sun 3 to 14 degrees down).
         night = 1f - smoothstep(-0.25f, -0.05f, com.solarbiscuit.atmosphera.lib.world.SunSource.dirY());
         coverage = Math.min(coverage, 1f - (1f - NIGHT_DECK_CAP) * night * rain);
-        stratiform = clamp01(Math.max(stratiform, preStrat));
+        stratiform = clamp01(Math.max(stratiform, AtmospheraConfig.nimbostratus.get() ? preStrat : 0f));
         // Thunder alone drives the storm extras (shelf cloud, mammatus, rain shafts); the forecast's convection only
         // grows the towers and the deck (deckTowers).
         towers = clamp01(thunder * 1.2f);
         deckTowers = clamp01(Math.max(towers, AtmospheraConfig.towersOutsideThunder.get() ? 0.9f * conv : 0f));
+        if (!AtmospheraConfig.cumulonimbus.get()) {
+            // 0.17.7 (AR-16): no towers (the storm extras below still follow the thunder; CloudPass keeps the anvils out).
+            deckTowers = 0f;
+        }
         // 0.10.0: mammatus follow the thunder, building over about 20 s and gone within a minute after it ends (was a
         // 3-minute linear fade, and the shader then hung pouches under any large fair-weather cloud). Below 10% they
         // are cut (CloudPass), so the fading tail does not linger.
@@ -257,7 +267,7 @@ public final class CloudWeather {
         // In rain the altocumulus melts into a thin veil (the shader blends it by the stratiform weight).
         midCover = AtmospheraConfig.midDeck.get() ? clamp01((0.5f - 0.3f * dryness) * alto) * (1f - 0.3f * wet) : 0f;
         highCover = AtmospheraConfig.highDeck.get() ? clamp01((0.6f + 0.2f * coldness - 0.4f * wet) * cirrus + preHigh) : 0f;
-        ccCover = AtmospheraConfig.highDeck.get()
+        ccCover = AtmospheraConfig.cirrocumulus.get()
                 ? clamp01((0.15f * cirrus + preCc) * AtmospheraConfig.cirrocumulusAmount.get().floatValue()) : 0f;
         hazeDistance = 3200f - 2100f * wet;
 
@@ -425,7 +435,7 @@ public final class CloudWeather {
         // After rain: the deck breaks up into stratocumulus over about 4 minutes.
         sinceRain = rain > 0.1f ? 0f : sinceRain + dt;
         postRain = use ? 1f - clamp01(sinceRain / 240f) : 0f;
-        scShare = clamp01(0.2f + 0.3f * coldness() + 0.8f * postRain) * (1f - rain);
+        scShare = AtmospheraConfig.stratocumulus.get() ? clamp01(0.2f + 0.3f * coldness() + 0.8f * postRain) * (1f - rain) : 0f;
     }
 
     /** /atmosphera clouds forecast: fakes a coming spell of {@code kind} in {@code seconds} (client only). */

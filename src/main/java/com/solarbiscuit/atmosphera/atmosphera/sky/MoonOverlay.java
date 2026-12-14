@@ -9,6 +9,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
@@ -62,7 +63,7 @@ public final class MoonOverlay {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }
-            GL20C.glUseProgram(PROGRAM.id());
+            GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniformMatrix4fv(PROGRAM.u(0), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             GL20C.glUniform4f(PROGRAM.u(1), -SunSource.dirX(), -SunSource.dirY(), -SunSource.dirZ(), 0f);
             GL20C.glUniform4f(PROGRAM.u(2), TINT[0], TINT[1], TINT[2], 0f);

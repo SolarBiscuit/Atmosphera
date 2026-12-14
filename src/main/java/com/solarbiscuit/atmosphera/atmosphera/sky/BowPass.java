@@ -12,6 +12,7 @@ import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
@@ -77,8 +78,8 @@ public final class BowPass {
                 return;
             }
             GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, scene.depthTexture());
-            GL20C.glUseProgram(PROGRAM.id());
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, scene.depthTexture());
+            GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniform1i(PROGRAM.u(0), 12);
             GL20C.glUniformMatrix4fv(PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // The bow's axis points away from its light: from the sun by day, from the moon (opposite the sun) by night.
@@ -96,7 +97,7 @@ public final class BowPass {
             GL11C.glDisable(GL11C.GL_BLEND);
         } finally {
             GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
         }
     }

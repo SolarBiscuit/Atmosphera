@@ -4,14 +4,14 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.clamp01;
 
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
+import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
-import org.lwjgl.opengl.GL13C;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
@@ -33,7 +33,7 @@ final class RegionMap {
     private static final int ROWS_PER_FRAME = 2;
 
     private static int texture;
-    private static final ByteBuffer DATA = MemoryUtil.memAlloc(SIZE * SIZE * 4);
+    private static final ByteBuffer DATA = NativeMemory.alloc(SIZE * SIZE * 4);
     private static final float[] HEIGHT = new float[SIZE * SIZE];
     private static final float[] DRY = new float[SIZE * SIZE];
     private static final float[] COLD = new float[SIZE * SIZE];
@@ -167,7 +167,7 @@ final class RegionMap {
         com.solarbiscuit.atmosphera.lib.gpu.Textures.with2D(9, texture, () -> {
             com.solarbiscuit.atmosphera.lib.gpu.Uploads.begin(4);
             try {
-                GL11C.glTexSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, DATA);
+                GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, SIZE, SIZE, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, DATA);
             } finally {
                 com.solarbiscuit.atmosphera.lib.gpu.Uploads.end();
             }

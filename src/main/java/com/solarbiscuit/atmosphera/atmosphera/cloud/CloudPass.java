@@ -20,6 +20,7 @@ import com.solarbiscuit.atmosphera.lib.world.SkySource;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -68,6 +69,9 @@ public final class CloudPass {
     private static int mapRow;
     private static long mapFrame = -1;
     private static int[] resolveReproject;
+    /** 0.17.8 (AR-15): the quarter march's reconstruction (full-resolution clouds and depth from the half march). */
+    private static Program recon;
+    private static int[] reconReproject;
     private static boolean compileFailed;
 
     private static RenderTargets.Target low;
@@ -77,6 +81,18 @@ public final class CloudPass {
     private static RenderTargets.History history;
     private static int lowDivisor;
     private static int mrtFbo;
+    /** 0.17.8 (AR-15): the quarter march (MEDIUM, HIGH): march targets at half the clouds' resolution. */
+    private static boolean quarterTargets;
+    private static RenderTargets.Target fullDepth;
+    /** 0.17.12: the thin decks' history at full resolution (the quarter march only). */
+    private static RenderTargets.History thinHistory;
+    private static final int[] RECON_FBO = new int[2];
+    /** Per framebuffer: clouds, depth, width, height, thin decks (all 0 until attached). */
+    private static final int[][] RECON_ATTACHED = new int[2][5];
+    private static int reconSlot;
+    /** This frame's pixel in each 2x2 block (Bayer order over four frames), and the full size; 0 when off. */
+    private static final float[] SUB = new float[4];
+    private static final int[][] SUB_ORDER = {{0, 0}, {1, 1}, {1, 0}, {0, 1}};
 
     private static int output;
     private static long outputFrame = -1;
@@ -239,17 +255,26 @@ public final class CloudPass {
         // 0.17.0: the cap per tier (was 360 lines, 720 on HIGH).
         int cap = quality.capLines;
         int divisor = Math.max(quality.divisor, (scene.height() + cap - 1) / cap);
-        boolean temporal = quality.temporal && AtmospheraConfig.debug.get() == 0;
-        if (low == null || lowDivisor != divisor) {
+        boolean temporal = quality.temporal && AtmospheraConfig.debug.get() == 0 && !"off".equals(JITTER_TEST);
+        // 0.17.8 (AR-15): the quarter march, on the full-resolution tiers (MEDIUM, HIGH) with the temporal resolve.
+        boolean quarter = temporal && quality.divisor == 1 && AtmospheraConfig.quarterMarch.get();
+        int marchDivisor = quarter ? divisor * 2 : divisor;
+        if (low == null || lowDivisor != marchDivisor || quarterTargets != quarter) {
             releaseTargets();
             // Linear filtering (0.2.5): the composite's fast path takes one bilinear fetch instead of four.
-            low = RenderTargets.create("Atmosphera clouds", divisor, GL30C.GL_RGBA16F, true);
+            low = RenderTargets.create("Atmosphera clouds", marchDivisor, GL30C.GL_RGBA16F, true);
             // RGBA16F since 0.2.7: x low deck distance, y march limit, w all decks' transmittance (for Lumis).
-            lowDepth = RenderTargets.create("Atmosphera cloud depth", divisor, GL30C.GL_RGBA16F, false);
-            thinTarget = RenderTargets.create("Atmosphera thin clouds", divisor, GL30C.GL_RGBA16F, true);
-            lowDivisor = divisor;
+            lowDepth = RenderTargets.create("Atmosphera cloud depth", marchDivisor, GL30C.GL_RGBA16F, false);
+            thinTarget = RenderTargets.create("Atmosphera thin clouds", marchDivisor, GL30C.GL_RGBA16F, true);
+            if (quarter) {
+                fullDepth = RenderTargets.create("Atmosphera cloud depth (full)", divisor, GL30C.GL_RGBA16F, false);
+                thinHistory = RenderTargets.history("Atmosphera thin clouds", divisor, GL30C.GL_RGBA16F);
+            }
+            lowDivisor = marchDivisor;
+            quarterTargets = quarter;
         }
-        if (!low.ensure(scene) || !lowDepth.ensure(scene) || !thinTarget.ensure(scene)) {
+        if (!low.ensure(scene) || !lowDepth.ensure(scene) || !thinTarget.ensure(scene)
+                || (fullDepth != null && !fullDepth.ensure(scene)) || (thinHistory != null && !thinHistory.ensure(scene))) {
             return;
         }
         if (temporal) {
@@ -308,14 +333,56 @@ public final class CloudPass {
             bind(15, GL11C.GL_TEXTURE_2D, CloudNoise.weather());
             bind(10, GL11C.GL_TEXTURE_2D, CloudNoise.layers());
             bind(9, GL11C.GL_TEXTURE_2D, RegionMap.texture());
-            GL20C.glUseProgram(march.id());
+            GlCalls.useProgram(march.id());
+            int[] sub = SUB_ORDER[(int) (frame & 3L)];
+            if (quarter) {
+                SUB[0] = sub[0];
+                SUB[1] = sub[1];
+                SUB[2] = fullDepth.width();
+                SUB[3] = fullDepth.height();
+            }
             setCommon(march, ctx, camera, quality, frame, temporal, dhTexture != 0, stack);
+            java.util.Arrays.fill(SUB, 0f);
             GlslPrograms.drawFullscreen();
             GpuTimers.end("atmosphera_march");
 
             // 2. Temporal resolve.
             int clouds = low.texture();
-            if (temporal) {
+            int thinClouds = thinTarget.texture();
+            int depthTexture = lowDepth.texture();
+            if (quarter) {
+                GpuTimers.begin("atmosphera_resolve");
+                RenderTargets.Target target = history.current();
+                RenderTargets.Target thinNow = thinHistory.current();
+                if (!bindRecon(target, thinNow)) {
+                    return;
+                }
+                bind(11, GL11C.GL_TEXTURE_2D, thinTarget.texture());
+                bind(10, GL11C.GL_TEXTURE_2D, thinHistory.previous().texture());
+                bind(13, GL11C.GL_TEXTURE_2D, low.texture());
+                bind(14, GL11C.GL_TEXTURE_2D, history.previous().texture());
+                bind(15, GL11C.GL_TEXTURE_2D, lowDepth.texture());
+                Program p = recon;
+                GlCalls.useProgram(p.id());
+                GL20C.glUniform1i(p.u(0), 13);
+                GL20C.glUniform1i(p.u(1), 15);
+                GL20C.glUniform1i(p.u(2), 14);
+                GL20C.glUniformMatrix4fv(p.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
+                GL20C.glUniform4i(p.u(4), history.valid() && thinHistory.valid() ? 1 : 0, sub[0], sub[1], 0);
+                GL20C.glUniform1i(p.u(5), 11);
+                GL20C.glUniform1i(p.u(6), 10);
+                ctx.bindReproject(reconReproject, stack);
+                GlslPrograms.drawFullscreen();
+                clouds = target.texture();
+                thinClouds = thinNow.texture();
+                depthTexture = fullDepth.texture();
+                history.swap();
+                thinHistory.swap();
+                // The march's own textures back on these units: the passes below read the layer texture there.
+                bind(10, GL11C.GL_TEXTURE_2D, CloudNoise.layers());
+                bind(11, GL11C.GL_TEXTURE_2D, dhTexture);
+                GpuTimers.end("atmosphera_resolve");
+            } else if (temporal) {
                 GpuTimers.begin("atmosphera_resolve");
                 RenderTargets.Target target = history.current();
                 target.bindWrite();
@@ -323,7 +390,7 @@ public final class CloudPass {
                 bind(14, GL11C.GL_TEXTURE_2D, history.previous().texture());
                 bind(15, GL11C.GL_TEXTURE_2D, lowDepth.texture());
                 Program p = resolve;
-                GL20C.glUseProgram(p.id());
+                GlCalls.useProgram(p.id());
                 GL20C.glUniform1i(p.u(0), 13);
                 GL20C.glUniform1i(p.u(1), 15);
                 GL20C.glUniform1i(p.u(2), 14);
@@ -336,17 +403,17 @@ public final class CloudPass {
                 GpuTimers.end("atmosphera_resolve");
             }
             // Handed to other mods (CloudCover): the depth target's alpha holds every deck's transmittance this frame.
-            output = lowDepth.texture();
+            output = depthTexture;
             outputFrame = frame;
 
             // 3. Composite over the scene colour (scene * T + light); the scene depth stays sampleable.
             GpuTimers.begin("atmosphera_composite");
             if (RenderTargets.bindColorOnly(scene)) {
                 bind(13, GL11C.GL_TEXTURE_2D, clouds);
-                bind(14, GL11C.GL_TEXTURE_2D, thinTarget.texture());
-                bind(15, GL11C.GL_TEXTURE_2D, lowDepth.texture());
+                bind(14, GL11C.GL_TEXTURE_2D, thinClouds);
+                bind(15, GL11C.GL_TEXTURE_2D, depthTexture);
                 Program p = composite;
-                GL20C.glUseProgram(p.id());
+                GlCalls.useProgram(p.id());
                 GL20C.glUniform1i(p.u(0), 13);
                 GL20C.glUniform1i(p.u(1), 14);
                 GL20C.glUniform1i(p.u(2), 15);
@@ -370,7 +437,7 @@ public final class CloudPass {
             bind(15, GL11C.GL_TEXTURE_2D, CloudNoise.weather());
             GpuTimers.begin("atmosphera_probe");
             if (SunProbe.begin(0.1f)) {
-                GL20C.glUseProgram(probe.id());
+                GlCalls.useProgram(probe.id());
                 setCommon(probe, ctx, camera, quality, frame, false, false, stack);
                 GL20C.glUniform4f(probe.u(Program.PROBE0), SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0f);
                 GL20C.glUniform4f(probe.u(Program.PROBE1), -SunSource.dirX(), -SunSource.dirY(), -SunSource.dirZ(), 0f);
@@ -385,7 +452,7 @@ public final class CloudPass {
                 int res = quality.shadowResolution;
                 float planeY = CloudWeather.base + 0.4f * CloudWeather.thickness;
                 if (CloudShadow.begin(res, camera.x, camera.z, planeY, SHADOW_REL)) {
-                    GL20C.glUseProgram(shadow.id());
+                    GlCalls.useProgram(shadow.id());
                     setCommon(shadow, ctx, camera, quality, frame, false, false, stack);
                     GL20C.glUniform4i(shadow.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF),
                             quality.shadowSteps, 1);
@@ -409,13 +476,13 @@ public final class CloudPass {
                     bind(14, GL12C.GL_TEXTURE_3D, CloudNoise.detail());
                     bind(15, GL11C.GL_TEXTURE_2D, CloudNoise.weather());
                     bind(10, GL11C.GL_TEXTURE_2D, CloudNoise.layers());
-                    GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, mapFbo);
+                    GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, mapFbo);
                     GL11C.glViewport(0, 0, MAP_W, MAP_H);
                     if (!fresh) {
                         GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
                         GL11C.glScissor(0, mapRow, MAP_W, MAP_ROWS);
                     }
-                    GL20C.glUseProgram(map.id());
+                    GlCalls.useProgram(map.id());
                     setCommon(map, ctx, camera, quality, frame, false, false, stack);
                     GL20C.glUniform4i(map.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF),
                             quality.mapSteps, 1);
@@ -432,13 +499,13 @@ public final class CloudPass {
         } finally {
             for (int unit = 8; unit <= 15; unit++) {
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
-                GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
+                GlCalls.bindTexture(GL12C.GL_TEXTURE_3D, 0);
             }
             if (fieldUnits) {
                 for (int i = 0; i < 2; i++) {
                     GL13C.glActiveTexture(GL13C.GL_TEXTURE6 + i);
-                    GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, FIELD_SAVED[i]);
+                    GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, FIELD_SAVED[i]);
                 }
             }
             saved.restore();
@@ -449,16 +516,16 @@ public final class CloudPass {
     private static boolean createMap() {
         mapTexture = com.solarbiscuit.atmosphera.lib.gpu.GpuResources.texture("Atmosphera cloud map");
         GL13C.glActiveTexture(GL13C.GL_TEXTURE15);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, mapTexture);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, mapTexture);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
-        GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, MAP_W, MAP_H, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT,
+        GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, MAP_W, MAP_H, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT,
                 (java.nio.ByteBuffer) null);
         com.solarbiscuit.atmosphera.lib.gpu.GpuResources.textureBytes(mapTexture, (long) MAP_W * MAP_H * 8);
         mapFbo = com.solarbiscuit.atmosphera.lib.gpu.GpuResources.framebuffer("Atmosphera cloud map");
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, mapFbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, mapFbo);
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, mapTexture, 0);
         GL20C.glDrawBuffers(GL30C.GL_COLOR_ATTACHMENT0);
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
@@ -484,7 +551,7 @@ public final class CloudPass {
 
     private static void bind(int unit, int target, int texture) {
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-        GL11C.glBindTexture(target, texture);
+        GlCalls.bindTexture(target, texture);
     }
 
     /** Binds an own framebuffer with the colour and depth targets as attachments 0 and 1. */
@@ -492,10 +559,11 @@ public final class CloudPass {
         if (mrtFbo == 0) {
             mrtFbo = com.solarbiscuit.atmosphera.lib.gpu.GpuResources.framebuffer("Atmosphera cloud march");
         }
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, mrtFbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, mrtFbo);
         // The targets are recreated on resize, often with the same ids. 0.16.8 (PF-ATM-7): attached, given their draw
         // buffers and checked only when an id or a size changed, no longer every frame (the status check can make the
-        // driver wait). A recreated target with the same id and size keeps a valid attachment.
+        // driver wait). 0.17.13: a recreated target with the same id and size does NOT keep its attachment (the
+        // framebuffer holds on to the deleted texture), so releaseTargets clears mrtAttached.
         int a = low.texture();
         int b = lowDepth.texture();
         int c = thinTarget.texture();
@@ -521,13 +589,51 @@ public final class CloudPass {
         return true;
     }
 
+    /**
+     * 0.17.8 (AR-15): the reconstruction's framebuffer: this frame's history targets (clouds, thin decks) and the
+     * full-resolution depth. 0.17.12: one framebuffer for each side of the history pair, so attachments and the status
+     * check (the driver may wait on it) are only redone when a target changed, not every frame.
+     */
+    private static boolean bindRecon(RenderTargets.Target target, RenderTargets.Target thin) {
+        int a = target.texture();
+        int b = fullDepth.texture();
+        int c = thin.texture();
+        int slot = RECON_ATTACHED[0][0] == a ? 0 : RECON_ATTACHED[1][0] == a ? 1 : reconSlot ^ 1;
+        reconSlot = slot;
+        int[] reconAttached = RECON_ATTACHED[slot];
+        if (RECON_FBO[slot] == 0) {
+            RECON_FBO[slot] = com.solarbiscuit.atmosphera.lib.gpu.GpuResources.framebuffer("Atmosphera cloud reconstruction");
+        }
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, RECON_FBO[slot]);
+        if (a != reconAttached[0] || b != reconAttached[1] || c != reconAttached[4] || fullDepth.width() != reconAttached[2]
+                || fullDepth.height() != reconAttached[3]) {
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, a, 0);
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D, b, 0);
+            GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT2, GL11C.GL_TEXTURE_2D, c, 0);
+            GL20C.glDrawBuffers(DRAW_BUFFERS);
+            if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
+                Atmosphera.LOGGER.error("Atmosphera cloud reconstruction framebuffer incomplete; clouds off");
+                compileFailed = true;
+                java.util.Arrays.fill(reconAttached, 0);
+                return false;
+            }
+            reconAttached[0] = a;
+            reconAttached[1] = b;
+            reconAttached[2] = fullDepth.width();
+            reconAttached[3] = fullDepth.height();
+            reconAttached[4] = c;
+        }
+        GL11C.glViewport(0, 0, fullDepth.width(), fullDepth.height());
+        return true;
+    }
+
     /** 0.16.8: the march framebuffer's attached texture ids and size (all 0 until attached; see {@link #bindMrt}). */
     private static final int[] mrtAttached = new int[5];
 
     /** The per-frame uniform values (0.2.0: computed once per frame, then only uploaded per program). */
     /** 0.17.2 (AR-10): world seconds of one turn of the cloud life cycle at 100% (was 600). */
     private static final double LIFE_CYCLE_SECONDS = 1200.0;
-    private static final float[] V = new float[92];
+    private static final float[] V = new float[96];
     /** 0.16.0: the field's offsets and valid rectangle for the march ({@link FieldCompose#params}). */
     private static final float[] FIELD_OFF = new float[4];
     private static final float[] FIELD_RECT = new float[4];
@@ -539,15 +645,23 @@ public final class CloudPass {
     private static final float[] LOW_SUN = new float[3];
     private static final float[] HIGH_SUN = new float[3];
     // 0.17.1: the cell slot of the removed cell style (after V_SCALE) is gone.
+    /**
+     * 0.17.19: a test knob for the cloud flicker, {@code cloud_jitter} in the lib's dev properties (smoke runs:
+     * {@code --dev=cloud_jitter=...}): {@code fixed} keeps each pixel's march offset frame after frame, {@code half}
+     * puts every sample in the middle of its step, {@code off} also turns the temporal resolve off. Unset: normal.
+     */
+    static final String JITTER_TEST = com.solarbiscuit.atmosphera.lib.client.DevFlags.text("cloud_jitter", "");
+    private static final float JITTER_MODE = "half".equals(JITTER_TEST) ? 3f : "fixed".equals(JITTER_TEST) ? 2f : 1f;
+
     private static final int V_CAMERA = 0, V_FORWARD = 4, V_DECK = 8, V_TYPE = 12, V_LAYERS = 16, V_SHAPE_OFF = 20,
             V_WEATHER_OFF = 24, V_SCALE = 28, V_LIGHT_DIR = 32, V_LIGHT_COL = 36, V_AMB_TOP = 40,
             V_AMB_BOTTOM = 44, V_HAZE = 48, V_TINT = 52, V_MARCH = 56, V_STORM = 60, V_FLASH = 64, V_REGION = 68,
-            V_LOCAL = 72, V_LIGHT_HIGH = 76, V_AMB_SUN = 80, V_LIFE = 84, V_KINDS = 88;
+            V_LOCAL = 72, V_LIGHT_HIGH = 76, V_AMB_SUN = 80, V_LIFE = 84, V_KINDS = 88, V_KINDS2 = 92;
     private static final int[] V_SLOTS = {Program.CAMERA, Program.FORWARD, Program.DECK, Program.TYPE, Program.LAYERS,
             Program.SHAPE_OFF, Program.WEATHER_OFF, Program.SCALE, Program.LIGHT_DIR, Program.LIGHT_COL,
             Program.AMB_TOP, Program.AMB_BOTTOM, Program.HAZE, Program.TINT, Program.MARCH, Program.STORM,
             Program.FLASH, Program.REGION_OFF, Program.LOCAL, Program.LIGHT_HIGH, Program.AMB_SUN, Program.LIFE,
-            Program.KINDS};
+            Program.KINDS, Program.KINDS2};
     private static long preparedFrame = -1;
     private static boolean preparedDetail;
 
@@ -575,8 +689,10 @@ public final class CloudPass {
         put(V_CAMERA, (float) camera.y, AtmospheraConfig.farDistance.get(), radius > 0 ? 0.5f / radius : 0f,
                 CloudWeather.hazeDistance);
         LOOK.set(mc.gameRenderer.getMainCamera().getLookVector());
-        // w: the angle one low-resolution pixel covers (for the thin layers' mip level): 2 tan(fovY / 2) / lines.
-        float lines = low != null && low.height() > 0 ? low.height() : 360f;
+        // w: the angle one cloud pixel covers (for the thin layers' mip level): 2 tan(fovY / 2) / lines. 0.17.12: with
+        // the quarter march a pixel of the rebuilt picture, not of the half-size march (that level was one too blurry).
+        float lines = fullDepth != null && fullDepth.height() > 0 ? fullDepth.height()
+                : low != null && low.height() > 0 ? low.height() : 360f;
         put(V_FORWARD, LOOK.x, LOOK.y, LOOK.z, 2f / (Math.max(ctx.projection().m11(), 1e-3f) * lines));
 
         put(V_DECK, CloudWeather.base, Math.max(8f, CloudWeather.thickness), CloudWeather.coverage,
@@ -600,7 +716,15 @@ public final class CloudPass {
                     && CloudWeather.towers < 0.01f && !(fieldCompiled && FieldCompose.weight() > 0f);
             heaped = deckEmpty ? -1f : 0f;
         }
-        put(V_KINDS, CloudWeather.scShare, CloudWeather.conv, heaped, CloudWeather.ccCover);
+        // 0.17.7 (AR-16): the cloud type switches. y: Cumulonimbus off takes the convection (towers before storms).
+        boolean towersOn = AtmospheraConfig.cumulonimbus.get();
+        put(V_KINDS, CloudWeather.scShare, towersOn ? CloudWeather.conv : 0f, heaped, CloudWeather.ccCover);
+        // x Cumulonimbus on (the field's towers), y the field's sheets kept (Stratus where dry, Nimbostratus in rain),
+        // z Stratus on (the regional sheets of cold biomes).
+        float stratusOn = AtmospheraConfig.stratus.get() ? 1f : 0f;
+        float nimboOn = AtmospheraConfig.nimbostratus.get() ? 1f : 0f;
+        float rainShare = Math.max(0f, Math.min(1f, CloudWeather.rain));
+        put(V_KINDS2, towersOn ? 1f : 0f, stratusOn + (nimboOn - stratusOn) * rainShare, stratusOn, 0f);
 
         // Noise positions: world position minus drift, as a fraction of each tile (double precision here).
         double lowX = camera.x - CloudWeather.lowX;
@@ -613,8 +737,11 @@ public final class CloudPass {
         double shapeZ = lowZ - CloudWeather.evoZ;
         put(V_SHAPE_OFF, frac(shapeX / style.shapeSize()), frac(shapeZ / style.shapeSize()),
                 frac(shapeX / style.detailSize()), frac(shapeZ / style.detailSize()));
-        put(V_WEATHER_OFF, frac(lowX / style.weatherSize()), frac(lowZ / style.weatherSize()),
-                frac(highX / highSize), frac(highZ / highSize));
+        // 0.17.11: wrapped every 64 tiles, not every tile: the thin decks read their patches at scales that do not repeat
+        // per tile (0.27, 0.31, a turned 1.9), so their patches jumped whenever the offset wrapped (each 2150 blocks of
+        // drift or travel on the high deck). 64 tiles keep the float steps under 0.03 blocks.
+        put(V_WEATHER_OFF, wrapTiles(lowX / style.weatherSize()), wrapTiles(lowZ / style.weatherSize()),
+                wrapTiles(highX / highSize), wrapTiles(highZ / highSize));
         put(V_SCALE, 1f / style.shapeSize(), 1f / style.detailSize(), 1f / style.weatherSize(), 1f / highSize);
 
         // Light: the sun by day, carrying on a little below the horizon (clouds stay lit after sunset), else the moon.
@@ -706,7 +833,7 @@ public final class CloudPass {
         // 0.5.0 "Storm": anvils, mammatus and shelf clouds in thunder, rain shafts in rain, lightning, and the regional
         // map (biomes and terrain around). Each switchable.
         boolean storms = AtmospheraConfig.stormShapes.get();
-        put(V_STORM, storms ? CloudWeather.towers : 0f, CloudWeather.windX, CloudWeather.windZ,
+        put(V_STORM, storms && AtmospheraConfig.cumulonimbus.get() ? CloudWeather.towers : 0f, CloudWeather.windX, CloudWeather.windZ,
                 AtmospheraConfig.rainShafts.get() ? CloudWeather.rain : 0f);
         float flash = AtmospheraConfig.lightning.get() ? Lightning.STATE[3] : 0f;
         put(V_FLASH, Lightning.STATE[0], Lightning.STATE[1], Lightning.STATE[2], flash);
@@ -756,12 +883,13 @@ public final class CloudPass {
                 com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.horizonExposure());
         GL20C.glUniformMatrix4fv(p.u(Program.INV_VIEW_PROJ), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
         GL20C.glUniform4i(p.u(Program.INFO), lowDivisor, (int) (frame & 0xFFFF), quality.steps, quality.lightSteps);
-        GL20C.glUniform4f(p.u(Program.FLAGS), preparedDetail ? 1f : 0f, temporal ? 1f : 0f, AtmospheraConfig.debug.get(),
+        GL20C.glUniform4f(p.u(Program.FLAGS), preparedDetail ? 1f : 0f, temporal ? JITTER_MODE : 0f, AtmospheraConfig.debug.get(),
                 dh ? 1f : 0f);
         for (int i = 0; i < V_SLOTS.length; i++) {
             int at = i * 4;
             GL20C.glUniform4f(p.u(V_SLOTS[i]), V[at], V[at + 1], V[at + 2], V[at + 3]);
         }
+        GL20C.glUniform4f(p.u(Program.SUB), SUB[0], SUB[1], SUB[2], SUB[3]);
         if (fieldCompiled) {
             GL20C.glUniform4f(p.u(Program.FIELD_OFF), FIELD_OFF[0], FIELD_OFF[1], FIELD_OFF[2], FIELD_OFF[3]);
             GL20C.glUniform4f(p.u(Program.FIELD_RECT), FIELD_RECT[0], FIELD_RECT[1], FIELD_RECT[2], FIELD_RECT[3]);
@@ -769,14 +897,15 @@ public final class CloudPass {
     }
 
     /** The cloud programs, as {@link #source} takes them. */
-    static final int PROG_MARCH = 0, PROG_RESOLVE = 1, PROG_COMPOSITE = 2, PROG_PROBE = 3, PROG_SHADOW = 4, PROG_MAP = 5;
+    static final int PROG_MARCH = 0, PROG_RESOLVE = 1, PROG_COMPOSITE = 2, PROG_PROBE = 3, PROG_SHADOW = 4, PROG_MAP = 5,
+            PROG_RECON = 6;
     /** 0.16.1: the {@code field_ablate} bits in order, each CloudGlsl's {@code ATMOSPHERA_FIELD_<name>} (dev only). */
     static final String[] ABLATE = {"NO_TILT", "NO_STREET", "NO_FRAY", "NO_CONVECTION", "NO_RAYWIND", "NO_FADE", "ONLY",
             "DISCARD"};
 
     /**
      * One cloud program's fragment source as the game compiles it (0.16.1: also read by the offline GLSL check in
-     * {@code tools/voxy-glsl-check}, so both build the same text). Without the field the text is that of 0.15.2.
+     * {@code tools/common/voxy-glsl-check}, so both build the same text). Without the field the text is that of 0.15.2.
      *
      * @param field  the synoptic field's path ({@code ATMOSPHERA_FIELD})
      * @param ablate dev: parts of the field path taken out ({@link #ABLATE} bits)
@@ -798,8 +927,6 @@ public final class CloudPass {
                 defines.append("#define ATMOSPHERA_FIELD_MAP\n");
             }
         }
-        // 0.17.5 (AR-14): the look lab's pieces (LookDev; every one on unless switched off in the dev properties).
-        defines.append(LookDev.defines());
         String d = defines.toString();
         return switch (program) {
             // 0.17.0: String.valueOf keeps the sources out of the concatenation recipe, whose merged constants (the
@@ -810,6 +937,7 @@ public final class CloudPass {
             case PROG_PROBE -> GlslPrograms.header() + d + CloudGlsl.PROBE;
             case PROG_SHADOW -> GlslPrograms.header() + d + CloudGlsl.SHADOW;
             case PROG_MAP -> GlslPrograms.header() + d + LodHost.GLSL + String.valueOf(CloudGlsl.MAP);
+            case PROG_RECON -> GlslPrograms.header() + CloudGlsl.RECON.replace("%REPROJECT%", PostPasses.REPROJECT_GLSL);
             default -> throw new IllegalArgumentException("cloud program " + program);
         };
     }
@@ -823,6 +951,8 @@ public final class CloudPass {
                 "u_Low", "u_LowDepth", "u_History", "u_InvViewProj", "u_Info");
         composite = Program.of("Atmosphera cloud composite", source(PROG_COMPOSITE, fieldCompiled, ablate, legacyCompiled),
                 "u_Clouds", "u_Thin", "u_LowDepth", "u_Depth", "u_InvViewProj", "u_Params");
+        recon = Program.of("Atmosphera cloud reconstruction", source(PROG_RECON, fieldCompiled, ablate, legacyCompiled),
+                "u_Low", "u_LowDepth", "u_History", "u_InvViewProj", "u_Info", "u_Thin", "u_ThinHistory");
         probe = Program.of("Atmosphera sun cover", source(PROG_PROBE, fieldCompiled, ablate, legacyCompiled));
         shadow = Program.of("Atmosphera cloud shadow map", source(PROG_SHADOW, fieldCompiled, ablate, legacyCompiled));
         map = Program.of("Atmosphera cloud map", source(PROG_MAP, fieldCompiled, ablate, legacyCompiled));
@@ -830,13 +960,14 @@ public final class CloudPass {
             Atmosphera.LOGGER.info("[Atmosphera] [dev] Cloud programs built with field_ablate={} legacy={}", ablate,
                     legacyCompiled);
         }
-        if (march == null || resolve == null || composite == null || probe == null || shadow == null) {
+        if (march == null || resolve == null || composite == null || probe == null || shadow == null || recon == null) {
             Atmosphera.LOGGER.error("[Atmosphera] Atmosphera clouds are off: a cloud program did not compile (see above)");
             release();
             compileFailed = true;
             return false;
         }
         resolveReproject = PostPasses.locateReproject(resolve.id());
+        reconReproject = PostPasses.locateReproject(recon.id());
         return true;
     }
 
@@ -848,10 +979,25 @@ public final class CloudPass {
             low = null;
             lowDepth = null;
             thinTarget = null;
+            // 0.17.13: new textures often get the deleted ones' ids, and LOW's march and the quarter march have the same
+            // size, so nothing would look changed and the march would keep drawing into the deleted textures (the world
+            // went black after a live quality change). Forgotten here, they are attached again.
+            java.util.Arrays.fill(mrtAttached, 0);
         }
         if (history != null) {
             history.release();
             history = null;
+        }
+        if (fullDepth != null) {
+            fullDepth.release();
+            fullDepth = null;
+        }
+        if (thinHistory != null) {
+            thinHistory.release();
+            thinHistory = null;
+        }
+        for (int[] attached : RECON_ATTACHED) {
+            java.util.Arrays.fill(attached, 0);
         }
         output = 0;
     }
@@ -870,22 +1016,34 @@ public final class CloudPass {
             mrtFbo = 0;
             java.util.Arrays.fill(mrtAttached, 0);
         }
+        for (int i = 0; i < RECON_FBO.length; i++) {
+            if (RECON_FBO[i] != 0) {
+                com.solarbiscuit.atmosphera.lib.gpu.GpuResources.deleteFramebuffer(RECON_FBO[i]);
+                RECON_FBO[i] = 0;
+                java.util.Arrays.fill(RECON_ATTACHED[i], 0);
+            }
+        }
         // 0.15.1: the shader reload tries again (a failed compile or framebuffer kept the clouds off for the session).
         compileFailed = false;
     }
 
     /** The cloud programs only (0.16.0: the field's define changed); targets and maps stay. */
     private static void releasePrograms() {
-        for (Program p : new Program[] {march, resolve, composite, probe, shadow, map}) {
+        for (Program p : new Program[] {march, resolve, composite, probe, shadow, map, recon}) {
             if (p != null) {
                 com.solarbiscuit.atmosphera.lib.gpu.GpuResources.deleteProgram(p.id());
             }
         }
-        march = resolve = composite = probe = shadow = map = null;
+        march = resolve = composite = probe = shadow = map = recon = null;
     }
 
     private static float frac(double v) {
         return (float) (v - Math.floor(v));
+    }
+
+    /** {@code v} modulo 64, for tile offsets that patterns at non-whole multiples of the tile also read. */
+    private static float wrapTiles(double v) {
+        return (float) (v - 64.0 * Math.floor(v / 64.0));
     }
 
     /** A program with its uniform locations; the common block's names come first, in this order. */
@@ -896,13 +1054,13 @@ public final class CloudPass {
                 "u_WeatherOff", "u_Scale", "u_LightDir", "u_LightCol", "u_AmbTop", "u_AmbBottom", "u_Haze",
                 "u_Tint", "u_Probe0", "u_Probe1", "u_LayerTex", "u_March", "u_Storm", "u_Flash", "u_RegionOff",
                 "u_Local", "u_Region", "u_SkyHz", "u_SkyHzP", "u_Alto", "u_LightColHigh", "u_AmbSun", "u_Life", "u_Kinds",
-                "u_FieldA", "u_FieldB", "u_FieldOff", "u_FieldRect"};
+                "u_FieldA", "u_FieldB", "u_FieldOff", "u_FieldRect", "u_Kinds2", "u_Sub"};
         static final int DEPTH = 0, SHAPE = 1, DETAIL = 2, WEATHER = 3, DH = 4, INV_VIEW_PROJ = 5, INFO = 6, FLAGS = 7,
                 CAMERA = 8, FORWARD = 9, DECK = 10, TYPE = 11, LAYERS = 12, SHAPE_OFF = 13, WEATHER_OFF = 14, SCALE = 15,
                 LIGHT_DIR = 16, LIGHT_COL = 17, AMB_TOP = 18, AMB_BOTTOM = 19, HAZE = 20, TINT = 21,
                 PROBE0 = 22, PROBE1 = 23, LAYER_TEX = 24, MARCH = 25, STORM = 26, FLASH = 27, REGION_OFF = 28,
                 LOCAL = 29, REGION = 30, SKY_HZ = 31, SKY_HZ_P = 32, ALTO = 33, LIGHT_HIGH = 34, AMB_SUN = 35,
-                LIFE = 36, KINDS = 37, FIELD_A = 38, FIELD_B = 39, FIELD_OFF = 40, FIELD_RECT = 41;
+                LIFE = 36, KINDS = 37, FIELD_A = 38, FIELD_B = 39, FIELD_OFF = 40, FIELD_RECT = 41, KINDS2 = 42, SUB = 43;
 
         /** Programs built from {@link CloudGlsl#COMMON} locate the common names; others name their own. */
         static Program of(String name, String fragment, String... uniforms) {

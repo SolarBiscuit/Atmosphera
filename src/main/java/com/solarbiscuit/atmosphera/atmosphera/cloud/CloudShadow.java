@@ -2,6 +2,7 @@ package com.solarbiscuit.atmosphera.atmosphera.cloud;
 
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL30C;
@@ -63,7 +64,7 @@ final class CloudShadow {
         plane = planeY;
         rel[0] = (float) (centreX - cameraX);
         rel[1] = (float) (centreZ - cameraZ);
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, framebuffer);
         GL11C.glViewport(0, 0, res, res);
         return true;
     }

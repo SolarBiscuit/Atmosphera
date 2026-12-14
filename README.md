@@ -8,7 +8,7 @@ Clouds, sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosph
 weather-driven, volumetric clouds that look like a shaderpack's, at about the cost of vanilla's, **without a
 shaderpack**. Later releases add the rest of the sky (see the roadmap).
 
-**Current version: 0.17.4** (needs AtmospheraLib 0.14.0 or newer).
+**Current version: 0.17.14** (needs AtmospheraLib 0.16.0 or newer).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
 > their own clouds) and under Fabulous graphics.
@@ -26,6 +26,15 @@ shaderpack**. Later releases add the rest of the sky (see the roadmap).
 - **One look, three costs (0.17.1).** The clouds have a single realistic style; a resource pack can replace it
   (`assets/atmosphera/styles/atmosphera.json`). MEDIUM and HIGH draw the same clouds as LOW, sharper (see "Cost").
   The SOFT and BLOCKY styles were removed in 0.17.1.
+
+## Added in 0.17.5 to 0.17.13
+- **A new cloud look.** Rounder billows, more variety from cloud to cloud, and more depth in the light.
+- **Far cheaper MEDIUM and HIGH.** They draw one pixel in four each frame and rebuild the rest from the frames before
+  ("Quarter march" in Advanced; off draws every pixel every frame).
+- **A switch for every cloud type** in Cloud layers: Cumulus, Stratocumulus, Stratus, Nimbostratus, Cumulonimbus,
+  Altocumulus, Cirrus and Cirrocumulus. With Nimbostratus off, rain falls from whatever other clouds are on.
+- **Cirrocumulus.** A real mackerel sky: packed cloudlets of mixed sizes in broken ripples, lit on the sun side.
+- **Fixed:** patches of high cloud no longer jump as you travel or as they drift.
 
 ## Added in 0.17.2 to 0.17.4
 - **Steady clouds under the weather field.** With Stratos, clouds no longer swell and shrink back every few seconds
@@ -87,17 +96,19 @@ switch and is on by default.
 One post pass at a fraction of the screen's resolution, smoothed over frames. Every tier draws the same clouds;
 the higher tiers are sharper.
 
-| Quality | Resolution | March steps | Cloud GPU time (1440p, measured) |
-|---|---|---|---|
-| LOW (default) | 1/2 (up to 720 lines), temporal | 18 | 0.39 ms |
-| MEDIUM | full (up to 1440 lines), temporal | 18 | 1.19 ms (3.0x LOW) |
-| HIGH | full (up to 1440 lines), temporal | 36 | 1.96 ms (5.0x LOW) |
+| Quality | Resolution | March steps | Cloud GPU time, 0.17.5 | Cloud GPU time, 0.17.12 |
+|---|---|---|---|---|
+| LOW (default) | 1/2 (up to 720 lines), temporal | 18 | 0.50 ms | 0.50 ms |
+| MEDIUM | full (up to 1440 lines), a quarter of the pixels per frame | 18 | 1.64 ms | 0.77 ms |
+| HIGH | full (up to 1440 lines), a quarter of the pixels per frame | 36 | 2.62 ms | 1.08 ms |
 
-Measured on 0.17.1 (2026-12-10), two runs per tier, cumulus at noon over the sea, on one AMD GPU (the only hardware
-tested so far). The cloud time includes the march, the temporal resolve and the composite.
+Fair weather at noon, 2560x1440, on one AMD GPU (the only hardware tested so far). 0.17.5 was measured on 2026-12-11;
+0.17.12 on 2026-12-12 in another batch (HIGH: median of three runs, MEDIUM: one run). LOW was measured on 0.17.10; its
+drawing has not changed since, apart from the cirrocumulus. The cloud time includes the march, the rebuild and the
+composite.
 
 ## Install
-1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.12.0 or newer.
+1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.14.0 or newer.
 2. Put the Atmosphera jar in `mods/`.
 3. Options are on the "Atmosphera (clouds)" page in Video Settings (with Xenon or Embeddium), and in
    `config/Atmosphera/atmosphera-client.toml`.
@@ -115,7 +126,7 @@ tested so far). The cloud time includes the march, the temporal resolve and the 
 | 0.7.0 "Optics" | Halos, sun dogs, rainbows, the green flash |
 | 0.8.0 "Night" | Aurora, Aurora Australis (0.12.0), noctilucent clouds, meteors |
 
-Details: `docs/roadmap/ATMOSPHERA-MOD-ROADMAP.md` and `docs/ATMOSPHERA-MOD-DESIGN.md` in the Atmosphera repository.
+Details: `docs/roadmaps/ATMOSPHERA-MOD-ROADMAP.md` and `docs/Atmosphera/ATMOSPHERA-MOD-DESIGN.md` in the Atmosphera repository.
 
 ## Licence
 **All Rights Reserved.** Copyright (C) 2026 SolarBiscuit. The source is public so it can be read. Unmodified jars may be

@@ -12,7 +12,7 @@ import java.util.Properties;
 
 /**
  * 0.16.1: developer switches for measuring the synoptic field's cloud path, read once from the lib's dev properties
- * ({@code config/Atmosphera/atmospheralib-dev.properties}; {@code tools/smoke_test.py --dev=key=value} writes them).
+ * ({@code config/Atmosphera/atmospheralib-dev.properties}; {@code tools/common/run/smoke_test.py --dev=key=value} writes them).
  * All are off by default and then compile nothing.
  * <ul>
  *   <li>{@code field_ablate=<mask>}: the cloud programs are built with parts of the field path taken out

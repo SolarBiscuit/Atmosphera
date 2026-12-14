@@ -36,8 +36,8 @@ import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 0.14.0 "Night skies": night-sky styles from photographs (docs/Ideas/sky images, prepared by
- * tools/nightsky/prep_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}). A
+ * 0.14.0 "Night skies": night-sky styles from photographs (docs/Research/Atmosphera/sky images, prepared by
+ * tools/Atmosphera/scripts/nightsky/prep_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}). A
  * style colours the whole night sky (its photo's edge colour) and lays its photo on the sky dome as one large patch;
  * the procedural stars stay on top, thinned inside it. 0.17.2 (AR-13): the patch stands still in the sky (upright, at a
  * hashed bearing, 40 to 55 degrees up) instead of rising and setting with the stars, and it is about 20% larger.

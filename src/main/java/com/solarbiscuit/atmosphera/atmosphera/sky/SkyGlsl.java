@@ -422,6 +422,17 @@ final class SkyGlsl {
                 return mix(moonCol, mix(umbra, moonCol * pen, lit), u_Fx[4].w);
             }
 
+            // 0.17.20 (AR-21): how much of this pixel the moon's disc covers. The moon is added to the sky, so a bright
+            // star behind it shone through the dark side (a speck on the new moon, the same one every night).
+            float sky_moonCover(vec3 dir) {
+                if (dot(dir, u_Moon.xyz) < u_Time.z) {
+                    return 0.0;
+                }
+                float s = sin(u_Moon.w);
+                float edge = u_Fog.w / s; // a screen pixel in moon radii
+                return 1.0 - smoothstep(u_PackDisc.x - edge, u_PackDisc.x + edge, length(cross(dir, u_Moon.xyz)) / s);
+            }
+
             vec3 sky_moon(vec3 dir, float night) {
                 float cosAng = dot(dir, u_Moon.xyz);
                 if (cosAng < u_Time.z) {
@@ -776,6 +787,9 @@ final class SkyGlsl {
                     vec4 photo = sky_photo(dir, mapMode ? 0.05 : u_Fog.w);
                     // Low on the horizon it fades into the haze; a bright moon washes it out a little.
                     photo.a *= smoothstep(-0.02, 0.2, dir.y) * (1.0 - 0.5 * u_Look.z);
+                    // 0.17.20: nothing far away shows through the moon (the map has no moon in it).
+                    float open = mapMode ? 1.0 : 1.0 - sky_moonCover(dir);
+                    photo.a *= open;
                     sky_photoMask = photo.a;
                     vec3 photoLight = photo.rgb * (1.0 - 0.2 * u_MoonPhase.y);
                     col += (mix(nightSky * (0.6 + 0.4 * (1.0 - above)), photoLight, photo.a) + airglow) * night;
@@ -793,12 +807,12 @@ final class SkyGlsl {
                         if (u_NebFrame.z > 2.5) {
                             nebLight += sky_nebula(nc, 2, u_Nebula2, pix) + sky_nebulaGlow(nc, 2);
                         }
-                        nebLight *= night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
+                        nebLight *= open * night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
                     }
                     if (!mapMode) {
                         // The image has its own stars: the sky's stars thin out where the nebula is bright.
                         float nebLum = dot(nebLight, vec3(0.3, 0.6, 0.1));
-                        col += sky_stars(dir, cel, night, crowd) * (1.0 - 0.8 * smoothstep(0.02, 0.25, nebLum));
+                        col += sky_stars(dir, cel, night, crowd) * (open * (1.0 - 0.8 * smoothstep(0.02, 0.25, nebLum)));
                     }
                     // Screen blend: the nebula lightens the sky without going past white.
                     col += nebLight * (1.0 - clamp(col, 0.0, 1.0));

@@ -15,6 +15,7 @@ import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
 import com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
@@ -125,7 +126,7 @@ public final class HazePass {
             bind(11, dh);
             int lut = SkyPass.horizonLut();
             bind(13, lut);
-            GL20C.glUseProgram(PROGRAM.id());
+            GlCalls.useProgram(PROGRAM.id());
             GL20C.glUniform1i(PROGRAM.u(0), 12);
             GL20C.glUniform1i(PROGRAM.u(1), 11);
             GL20C.glUniform1i(PROGRAM.u(2), 13);
@@ -143,7 +144,7 @@ public final class HazePass {
         } finally {
             for (int unit = 11; unit <= 13; unit++) {
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             }
             saved.restore();
         }
@@ -151,7 +152,7 @@ public final class HazePass {
 
     private static void bind(int unit, int texture) {
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
     /** Frees the program (the lib's shader reload); the next frame rebuilds it. */

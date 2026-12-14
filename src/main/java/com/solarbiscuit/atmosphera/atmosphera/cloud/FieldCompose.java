@@ -4,9 +4,12 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.clamp01;
 
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
+import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
+import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
 import com.solarbiscuit.atmosphera.lib.world.CloudField;
 import net.minecraft.client.multiplayer.ClientLevel;
 import org.lwjgl.opengl.GL11C;
@@ -14,12 +17,11 @@ import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 
 /**
- * 0.16.0 "Living sky": the clouds from the synoptic field ({@code docs/roadmap/STRATOS-SYNOPTIC-FIELD.md}). Stratos
+ * 0.16.0 "Living sky": the clouds from the synoptic field ({@code docs/Stratos/STRATOS-SYNOPTIC-FIELD.md}). Stratos
  * simulates a coarse 2D field of cloud quantities on the server (128-block cells) and the lib's {@link CloudField}
  * hands the client the two latest windows of it. This pass turns them into two RGBA8 256² targets round the camera at
  * 24 blocks a texel, in the field's drift frame (world position minus the low deck's drift, {@code CloudWeather.lowX}):
@@ -256,7 +258,7 @@ public final class FieldCompose {
         CloudField.Snapshot latest = view.latest();
         CloudField.Snapshot previous = view.previous();
 
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
         // 0.17.3: B is drawn into the older of its two textures, easing from the one the march read until now.
         int writeB = targetBHist;
         int readB = targetB;
@@ -270,7 +272,7 @@ public final class FieldCompose {
         bind(15, previous != null ? SNAP[3] : SNAP[1]);
         bind(11, CloudNoise.weather());
         Program p = program;
-        GL20C.glUseProgram(p.id);
+        GlCalls.useProgram(p.id);
         GL20C.glUniform1i(p.u[0], 12);
         GL20C.glUniform1i(p.u[1], 13);
         GL20C.glUniform1i(p.u[2], 14);
@@ -380,7 +382,20 @@ public final class FieldCompose {
         RECT[3] = (float) Math.min(maxZ - centreZ, half);
     }
 
+    /**
+     * 0.17.17: inside the lib's tight unpacking. The game and other mods leave a row length set after their own
+     * uploads (272 texels in the crash this fixes), and with it the driver read past the snapshot buffer.
+     */
     private static boolean uploadView(CloudField.View view) {
+        Uploads.begin(4);
+        try {
+            return uploadSnapshots(view);
+        } finally {
+            Uploads.end();
+        }
+    }
+
+    private static boolean uploadSnapshots(CloudField.View view) {
         CloudField.Snapshot latest = view.latest();
         CloudField.Snapshot previous = view.previous();
         // The previous snapshot usually is the one already in the latest slots: swap instead of uploading it again.
@@ -402,14 +417,15 @@ public final class FieldCompose {
         SNAP[b] = t;
     }
 
+    /** Only inside an {@link Uploads} batch ({@link #uploadView}). */
     private static boolean uploadSnapshot(CloudField.Snapshot s, int slot) {
         int n = s.size();
         int bytes = n * n * 4;
         if (upload == null || upload.capacity() < bytes) {
             if (upload != null) {
-                MemoryUtil.memFree(upload);
+                NativeMemory.free(upload);
             }
-            upload = MemoryUtil.memAlloc(CloudField.MAX_SIZE * CloudField.MAX_SIZE * 4);
+            upload = NativeMemory.alloc(CloudField.MAX_SIZE * CloudField.MAX_SIZE * 4);
         }
         int sizeSlot = slot / 2;
         for (int group = 0; group < 2; group++) {
@@ -419,24 +435,23 @@ public final class FieldCompose {
                     SNAP[index] = GpuResources.texture("Atmosphera cloud field snapshot");
                 }
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, SNAP[index]);
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, SNAP[index]);
                 GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
                 GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
                 GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL12C.GL_CLAMP_TO_EDGE);
                 GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
-                GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, n, n, 0, GL11C.GL_RGBA,
+                GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, n, n, 0, GL11C.GL_RGBA,
                         GL11C.GL_UNSIGNED_BYTE, (ByteBuffer) null);
                 GpuResources.textureBytes(SNAP[index], (long) bytes);
             }
             upload.clear();
             upload.put(s.data(), group * bytes, bytes).flip();
             GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, SNAP[index]);
-            GL11C.glPixelStorei(GL11C.GL_UNPACK_ALIGNMENT, 4);
-            GL11C.glTexSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, n, n, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, upload);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, SNAP[index]);
+            GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, 0, n, n, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, upload);
         }
         SNAP_SIZE[sizeSlot] = n;
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
         return true;
     }
 
@@ -447,7 +462,7 @@ public final class FieldCompose {
         targetBHist = target("Atmosphera cloud field B history", true);
         histValid = false;
         fbo = GpuResources.framebuffer("Atmosphera cloud field");
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, targetA, 0);
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D, targetB, 0);
         GL20C.glDrawBuffers(new int[] {GL30C.GL_COLOR_ATTACHMENT0, GL30C.GL_COLOR_ATTACHMENT1});
@@ -463,20 +478,20 @@ public final class FieldCompose {
     private static int target(String name, boolean wide) {
         int id = GpuResources.texture(name);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, id);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, id);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL12C.GL_CLAMP_TO_EDGE);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
         if (wide) {
-            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA32F, SIZE, SIZE, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT,
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA32F, SIZE, SIZE, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT,
                     (ByteBuffer) null);
         } else {
-            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, SIZE, SIZE, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE,
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, SIZE, SIZE, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE,
                     (ByteBuffer) null);
         }
         GpuResources.textureBytes(id, (long) SIZE * SIZE * (wide ? 16 : 4));
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
         return id;
     }
 
@@ -496,7 +511,7 @@ public final class FieldCompose {
 
     private static void bind(int unit, int texture) {
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
     private static float frac(double v) {

@@ -19,6 +19,7 @@ import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudNoise;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -392,7 +393,7 @@ public final class SkyPass {
                 GpuTimers.begin("atmosphera_sky_lut");
                 bind(13, transmittance);
                 bind(14, multiScatter);
-                GL20C.glUseProgram(skyViewProgram);
+                GlCalls.useProgram(skyViewProgram);
                 GL20C.glUniform1i(viewU[0], 13);
                 GL20C.glUniform1i(viewU[1], 14);
                 GL20C.glUniform4f(viewU[2], radius, sunY, 0f, 0f);
@@ -464,7 +465,7 @@ public final class SkyPass {
                 NEB_U[u0 + 14] = NEB_MEAN[2] * glow;
                 shown = k + 1;
             }
-            GL20C.glUseProgram(skyProgram);
+            GlCalls.useProgram(skyProgram);
             int[] u = skyU;
             // 0.16.8 (PF-ATM-2): sampler units once per compiled program (the locations array is new per compile)
             if (skySamplersFor != u) {
@@ -547,7 +548,7 @@ public final class SkyPass {
                 bind(12, clouds);
                 GL20C.glUniform1i(u[16], 12);
                 GL20C.glUniform4f(u[15], 1f, clouds != 0 ? 1f : 0f, 0f, 0f);
-                GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
+                GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
                 GL11C.glViewport(0, 0, MAP_W, MAP_H);
                 if (!fresh) {
                     GL11C.glEnable(GL11C.GL_SCISSOR_TEST);
@@ -561,9 +562,12 @@ public final class SkyPass {
             }
             drawnFrame = frame;
         } finally {
-            for (int unit = 6; unit <= 15; unit++) {
+            // 0.17.18: unit 5 too (the night photo stayed on it), and on the units vanilla's GlStateManager tracks (0-11)
+            // what it believes is there: with 0 left, it skipped the bind of a texture it thought was still bound.
+            for (int unit = 5; unit <= 15; unit++) {
                 GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-                GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, unit < 12
+                        ? Math.max(0, com.solarbiscuit.atmosphera.lib.gpu.GlStateCache.cachedTexture2D(unit)) : 0);
             }
             saved.restore();
         }
@@ -576,7 +580,7 @@ public final class SkyPass {
     private static boolean createSkyMap() {
         skyMap = lut("Atmosphera sky view map", MAP_W, MAP_H, true);
         skyMapFbo = GpuResources.framebuffer("Atmosphera sky view map");
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, skyMap, 0);
         GL20C.glDrawBuffers(GL30C.GL_COLOR_ATTACHMENT0);
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
@@ -601,7 +605,7 @@ public final class SkyPass {
 
     private static void bind(int unit, int texture) {
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
     /** Transmittance, then multiple scattering: once (the atmosphere does not change). */
@@ -609,13 +613,13 @@ public final class SkyPass {
         if (!drawLut(transmittance, TRANS_W, TRANS_H)) {
             return false;
         }
-        GL20C.glUseProgram(transmittanceProgram);
+        GlCalls.useProgram(transmittanceProgram);
         GlslPrograms.drawFullscreen();
         if (!drawLut(multiScatter, MS_SIZE, MS_SIZE)) {
             return false;
         }
         bind(13, transmittance);
-        GL20C.glUseProgram(multiScatterProgram);
+        GlCalls.useProgram(multiScatterProgram);
         GL20C.glUniform1i(GL20C.glGetUniformLocation(multiScatterProgram, "u_Transmittance"), 13);
         GlslPrograms.drawFullscreen();
         staticLuts = true;
@@ -623,7 +627,7 @@ public final class SkyPass {
     }
 
     private static boolean drawLut(int texture, int w, int h) {
-        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
+        GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, texture, 0);
         GL20C.glDrawBuffers(GL30C.GL_COLOR_ATTACHMENT0);
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
@@ -639,13 +643,13 @@ public final class SkyPass {
         int id = GpuResources.texture(name);
         int previousUnit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE15);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, id);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, id);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, wrapS ? GL11C.GL_REPEAT : GL12C.GL_CLAMP_TO_EDGE);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
-        GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, w, h, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT, (ByteBuffer) null);
-        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+        GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, w, h, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT, (ByteBuffer) null);
+        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
         GL13C.glActiveTexture(previousUnit);
         GpuResources.textureBytes(id, (long) w * h * 8);
         return id;

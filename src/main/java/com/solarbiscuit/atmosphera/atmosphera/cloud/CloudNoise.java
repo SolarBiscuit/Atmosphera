@@ -6,11 +6,12 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.clamp01;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
+import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
+import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL30C;
-import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
 import java.util.stream.IntStream;
@@ -18,7 +19,7 @@ import java.util.stream.IntStream;
 /**
  * The clouds' noise textures, all tileable, with a fixed seed so every client gets the same clouds:
  * <ul>
- *   <li>shape, 128³ RGBA8 (0.17.0, baked into the jar by {@code tools/cloud-noise/BakeCloudNoise.java}; 64³ computed
+ *   <li>shape, 128³ RGBA8 (0.17.0, baked into the jar by {@code tools/Atmosphera/scripts/cloud-noise/BakeCloudNoise.java}; 64³ computed
  *       here when the file is missing): R Perlin-Worley (billowy base), G/B/A inverted Worley fBm at three
  *       frequencies;</li>
  *   <li>detail, 64³ RGBA8 (0.17.0, baked; 32³ computed here as the fallback): R higher-frequency Worley fBm that erodes
@@ -125,7 +126,7 @@ public final class CloudNoise {
             ByteBuffer bakedDetail = owned[1] = bakedShape != null ? loadBaked("detail64.bin", 4) : null;
             if (bakedShape == null || bakedDetail == null) {
                 if (bakedShape != null) {
-                    MemoryUtil.memFree(bakedShape);
+                    NativeMemory.free(bakedShape);
                 }
                 owned[0] = owned[1] = null;
                 computeShapeAndDetail(pool, owned);
@@ -135,7 +136,7 @@ public final class CloudNoise {
             }
             ByteBuffer shape = owned[0];
             ByteBuffer detail = owned[1];
-            ByteBuffer weather = owned[2] = MemoryUtil.memAlloc(WEATHER * WEATHER * 4);
+            ByteBuffer weather = owned[2] = NativeMemory.alloc(WEATHER * WEATHER * 4);
             parallelFor(pool, WEATHER, y -> {
                 for (int x = 0; x < WEATHER; x++) {
                     float u = (x + 0.5f) / WEATHER;
@@ -154,7 +155,7 @@ public final class CloudNoise {
                     weather.put(i + 3, toByte(0.5f + 0.5f * life[1]));
                 }
             });
-            ByteBuffer layers = owned[3] = MemoryUtil.memAlloc(LAYERS * LAYERS * 4);
+            ByteBuffer layers = owned[3] = NativeMemory.alloc(LAYERS * LAYERS * 4);
             parallelFor(pool, LAYERS, y -> {
                 for (int x = 0; x < LAYERS; x++) {
                     float u = (x + 0.5f) / LAYERS;
@@ -186,7 +187,7 @@ public final class CloudNoise {
             if (shapeData == null) {
                 for (ByteBuffer buffer : owned) {
                     if (buffer != null) {
-                        MemoryUtil.memFree(buffer);
+                        NativeMemory.free(buffer);
                     }
                 }
             }
@@ -197,7 +198,7 @@ public final class CloudNoise {
 
     /** The computed shape (64³) and detail (32³) of 0.16 and earlier, with 0.17.5's billows: the fallback (0.17.0). */
     private static void computeShapeAndDetail(java.util.concurrent.ForkJoinPool pool, ByteBuffer[] owned) {
-        ByteBuffer shape = owned[0] = MemoryUtil.memAlloc(SHAPE * SHAPE * SHAPE * 4);
+        ByteBuffer shape = owned[0] = NativeMemory.alloc(SHAPE * SHAPE * SHAPE * 4);
         parallelFor(pool, SHAPE, z -> {
             for (int y = 0; y < SHAPE; y++) {
                 for (int x = 0; x < SHAPE; x++) {
@@ -216,7 +217,7 @@ public final class CloudNoise {
             }
         });
         // RGBA like the baked detail: R Worley fBm, GBA the billows (0.17.5).
-        ByteBuffer detail = owned[1] = MemoryUtil.memAlloc(DETAIL * DETAIL * DETAIL * 4);
+        ByteBuffer detail = owned[1] = NativeMemory.alloc(DETAIL * DETAIL * DETAIL * 4);
         parallelFor(pool, DETAIL, z -> {
             for (int y = 0; y < DETAIL; y++) {
                 for (int x = 0; x < DETAIL; x++) {
@@ -262,7 +263,7 @@ public final class CloudNoise {
                 Atmosphera.LOGGER.warn("Baked cloud noise {} is short; computing it instead", path);
                 return null;
             }
-            ByteBuffer buffer = MemoryUtil.memAlloc(bytes);
+            ByteBuffer buffer = NativeMemory.alloc(bytes);
             buffer.put(0, data);
             return buffer;
         } catch (java.io.IOException | RuntimeException e) {
@@ -288,28 +289,28 @@ public final class CloudNoise {
             // 0.17.0: RGBA (R the detail, GBA the curl); was R8.
             detailTex = texture3d("Atmosphera cloud detail", detailSize, GL11C.GL_RGBA8, GL11C.GL_RGBA, detail, 4);
             weatherTex = GpuResources.texture("Atmosphera cloud weather");
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, weatherTex);
-            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, WEATHER, WEATHER, 0, GL11C.GL_RGBA,
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, weatherTex);
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, WEATHER, WEATHER, 0, GL11C.GL_RGBA,
                     GL11C.GL_UNSIGNED_BYTE, weather);
             params(GL11C.GL_TEXTURE_2D);
             uploadWeatherMips(weather);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             GpuResources.textureBytes(weatherTex, WEATHER * WEATHER * 4L * 4 / 3);
             layersTex = GpuResources.texture("Atmosphera cloud layers");
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, layersTex);
-            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, LAYERS, LAYERS, 0, GL11C.GL_RGBA,
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, layersTex);
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, LAYERS, LAYERS, 0, GL11C.GL_RGBA,
                     GL11C.GL_UNSIGNED_BYTE, layers);
             params(GL11C.GL_TEXTURE_2D);
             GL30C.glGenerateMipmap(GL11C.GL_TEXTURE_2D);
-            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, 0);
+            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             GpuResources.textureBytes(layersTex, LAYERS * LAYERS * 4L * 4 / 3);
         } finally {
             Uploads.end();
             GL13C.glActiveTexture(previousUnit);
-            MemoryUtil.memFree(shape);
-            MemoryUtil.memFree(detail);
-            MemoryUtil.memFree(weather);
-            MemoryUtil.memFree(layers);
+            NativeMemory.free(shape);
+            NativeMemory.free(detail);
+            NativeMemory.free(weather);
+            NativeMemory.free(layers);
             shapeData = detailData = weatherData = layersData = null;
             generating = false;
         }
@@ -324,7 +325,7 @@ public final class CloudNoise {
         int size = WEATHER;
         for (int level = 1; size > 1; level++) {
             int half = size / 2;
-            ByteBuffer next = MemoryUtil.memAlloc(half * half * 4);
+            ByteBuffer next = NativeMemory.alloc(half * half * 4);
             for (int y = 0; y < half; y++) {
                 for (int x = 0; x < half; x++) {
                     int a = ((2 * y) * size + 2 * x) * 4;
@@ -342,27 +343,27 @@ public final class CloudNoise {
                     }
                 }
             }
-            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, level, GL11C.GL_RGBA8, half, half, 0, GL11C.GL_RGBA,
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, level, GL11C.GL_RGBA8, half, half, 0, GL11C.GL_RGBA,
                     GL11C.GL_UNSIGNED_BYTE, next);
             if (previous != level0) {
-                MemoryUtil.memFree(previous);
+                NativeMemory.free(previous);
             }
             previous = next;
             size = half;
         }
         if (previous != level0) {
-            MemoryUtil.memFree(previous);
+            NativeMemory.free(previous);
         }
     }
 
     private static int texture3d(String owner, int n, int internal, int format, ByteBuffer data, int bytes) {
         int tex = GpuResources.texture(owner);
-        GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, tex);
-        GL12C.glTexImage3D(GL12C.GL_TEXTURE_3D, 0, internal, n, n, n, 0, format, GL11C.GL_UNSIGNED_BYTE, data);
+        GlCalls.bindTexture(GL12C.GL_TEXTURE_3D, tex);
+        GlCalls.texImage3D(GL12C.GL_TEXTURE_3D, 0, internal, n, n, n, 0, format, GL11C.GL_UNSIGNED_BYTE, data);
         params(GL12C.GL_TEXTURE_3D);
         GL11C.glTexParameteri(GL12C.GL_TEXTURE_3D, GL12C.GL_TEXTURE_WRAP_R, GL11C.GL_REPEAT);
         GL30C.glGenerateMipmap(GL12C.GL_TEXTURE_3D);
-        GL11C.glBindTexture(GL12C.GL_TEXTURE_3D, 0);
+        GlCalls.bindTexture(GL12C.GL_TEXTURE_3D, 0);
         GpuResources.textureBytes(tex, (long) n * n * n * bytes * 8 / 7);
         return tex;
     }
@@ -503,7 +504,7 @@ public final class CloudNoise {
     /**
      * 0.17.5 (AR-14): round billows, 1 at a feature point falling as the square of the distance (domes, where the
      * inverted Worley has cones), with feature points of their own (salt 5). The same as
-     * {@code tools/cloud-noise/BakeCloudNoise.java}: keep them in step.
+     * {@code tools/Atmosphera/scripts/cloud-noise/BakeCloudNoise.java}: keep them in step.
      */
     private static float billow(float u, float v, float w, int period) {
         float x = u * period;

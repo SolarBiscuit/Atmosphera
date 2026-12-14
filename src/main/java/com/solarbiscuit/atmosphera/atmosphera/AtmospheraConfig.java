@@ -64,6 +64,12 @@ public final class AtmospheraConfig {
     public static AtmosOption<Integer> lowThickness;
     /** 0.17.2 (AR-11): heaped cumulus on or off (sheets, rain decks and storm clouds stay). */
     public static AtmosOption<Boolean> lowDeck;
+    /** 0.17.7 (AR-16): a switch for every cloud type. */
+    public static AtmosOption<Boolean> stratocumulus;
+    public static AtmosOption<Boolean> stratus;
+    public static AtmosOption<Boolean> nimbostratus;
+    public static AtmosOption<Boolean> cumulonimbus;
+    public static AtmosOption<Boolean> cirrocumulus;
     public static AtmosOption<Boolean> midDeck;
     public static AtmosOption<Integer> midHeight;
     public static AtmosOption<Boolean> highDeck;
@@ -85,6 +91,8 @@ public final class AtmospheraConfig {
     public static AtmosOption<Boolean> marchNear;
     public static AtmosOption<Boolean> marchThirdOctave;
     public static AtmosOption<Boolean> altoVolume;
+    /** 0.17.8 (AR-15): MEDIUM and HIGH march one pixel in four each frame and rebuild the rest from earlier frames. */
+    public static AtmosOption<Boolean> quarterMarch;
     public static AtmosOption<Boolean> stormShapes;
     public static AtmosOption<Boolean> rainShafts;
     public static AtmosOption<Boolean> lightning;
@@ -168,8 +176,8 @@ public final class AtmospheraConfig {
                         + "Fabulous graphics.");
         quality = config.choice("quality", Quality.LOW, ChangeTier.LIVE, "Cloud quality",
                 "LOW: volumetric clouds at half the resolution, smoothed over frames (the HIGH of 0.16 and earlier). "
-                        + "MEDIUM: the same clouds at full resolution, sharper, about four times LOW's cost. HIGH: full "
-                        + "resolution with twice the steps, about eight times LOW's cost.");
+                        + "MEDIUM: the same clouds at full resolution, sharper, about one and a half times LOW's cost. HIGH: full "
+                        + "resolution with twice the steps, about twice LOW's cost.");
         config.fileOnly(true);
         qualityScale = config.slider("quality_scale", 2, 1, 2, 1, ChangeTier.LIVE, "Cloud quality scale",
                 "Atmosphera 0.17.0 moved the cloud quality tiers up (LOW is the old HIGH); 2 marks this file as "
@@ -209,6 +217,19 @@ public final class AtmospheraConfig {
         lowDeck = config.toggle("low_deck", true, ChangeTier.LIVE, "Cumulus",
                 "Heaped low clouds, from fair-weather cumulus to towering ones. Off: none, but rain decks, stratus and "
                         + "storm clouds still form with the weather.");
+        // 0.17.7 (AR-16): a switch for every cloud type.
+        stratocumulus = config.toggle("stratocumulus", true, ChangeTier.LIVE, "Stratocumulus",
+                "Broad, flat-topped low clouds in rolls, most after rain and in cold biomes. Off: those skies keep "
+                        + "heaped cumulus instead.");
+        stratus = config.toggle("stratus", true, ChangeTier.LIVE, "Stratus",
+                "Grey low sheets in dry weather (cold biomes, and more with the Stratus amount). Off: no sheets "
+                        + "outside rain.");
+        nimbostratus = config.toggle("nimbostratus", true, ChangeTier.LIVE, "Nimbostratus",
+                "The thick grey rain deck that closes the sky while it rains. Off: rain falls from whatever other "
+                        + "clouds are on, darkened, with no grey deck.");
+        cumulonimbus = config.toggle("cumulonimbus", true, ChangeTier.LIVE, "Cumulonimbus",
+                "Towering storm clouds with anvils, in thunder and before storms, and the shelf cloud ahead of them. "
+                        + "Off: storms bring rain and lightning without towers.");
         lowBase = config.slider("low_base", 200, 120, 400, 5, ChangeTier.LIVE, "Low cloud base",
                 "World height of the base of the low clouds (vanilla clouds are at 192).");
         lowThickness = config.slider("low_thickness", 260, 40, 600, 10, ChangeTier.LIVE, "Low cloud depth",
@@ -219,6 +240,9 @@ public final class AtmospheraConfig {
                 "World height of the middle layer.");
         highDeck = config.toggle("high_deck", true, ChangeTier.LIVE, "Cirrus",
                 "High, wispy ice clouds, sheared by the faster wind aloft.");
+        cirrocumulus = config.toggle("cirrocumulus", true, ChangeTier.LIVE, "Cirrocumulus",
+                "High rippled fields of tiny cloudlets (a mackerel sky), most often as cirrus thickens before rain. "
+                        + "Separate from Cirrus since 0.17.7.");
         highHeight = config.slider("high_height", 1100, 600, 2400, 20, ChangeTier.LIVE, "Cirrus height",
                 "World height of the cirrus.");
         drift = config.percent("drift", 1.0, 0.0, 3.0, ChangeTier.LIVE, "Drift speed",
@@ -301,6 +325,10 @@ public final class AtmospheraConfig {
         altoVolume = config.toggle("alto_volume", true, ChangeTier.LIVE, "Volumetric altocumulus",
                 "The altocumulus is a thin volume with rounded tops and shaded bases, lit like the low clouds. Off: "
                         + "the flat layer of 0.7 and earlier (the blocky style always uses it).");
+        quarterMarch = config.toggle("quarter_march", true, ChangeTier.LIVE, "Quarter march (MEDIUM, HIGH)",
+                "MEDIUM and HIGH march one pixel in four each frame, a different one each time, and rebuild the rest "
+                        + "from the frames before: less than half of their cloud cost for nearly the same picture. Off: "
+                        + "every pixel every frame (a little sharper in motion).");
 
         config.section("sky", "Sky", "The sky (0.3.0 \"Firmament\"): a physically based atmosphere, sun, moon and stars. Every sky "
                 + "feature is on by default and has its own switch; chance events are seeded by the day, so every player "

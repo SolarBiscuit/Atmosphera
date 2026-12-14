@@ -26,7 +26,7 @@ final class CloudGlsl {
             uniform vec4 u_Type;       // x stratiform, y towers, z softness, w detail erosion
             uniform vec4 u_Layers;     // x mid height, y high height, z mid cover, w high cover
             uniform vec4 u_ShapeOff;   // xy shape tile fraction, zw detail tile fraction
-            uniform vec4 u_WeatherOff; // xy low weather fraction, zw high weather fraction
+            uniform vec4 u_WeatherOff; // xy low, zw high weather offset in tiles (0.17.11: 0..64, was 0..1)
             uniform vec4 u_Scale;      // x 1/shape size, y 1/detail size, z 1/weather size, w 1/high size
             uniform vec4 u_LightDir;   // xyz towards the light (sun or moon)
             uniform vec4 u_LightCol;   // rgb light, w forward scattering
@@ -46,6 +46,8 @@ final class CloudGlsl {
             uniform vec4 u_SkyHzP;     // x sun azimuth, y horizon elevation, z 1 = table bound, w exposure
             uniform vec4 u_Alto;       // 0.8.0: x 1 = the altocumulus is a thin volume, y its depth (blocks), z steps, w extinction
             uniform vec4 u_Life;       // 0.13.0: xy cos, sin of the life cycle's phase, z on, w less life in sheets
+            uniform vec4 u_Sub;        // 0.17.8 (AR-15): quarter march: xy this frame's pixel in each 2x2 block, zw the full size (z 0 off)
+            uniform vec4 u_Kinds2;     // 0.17.7 (AR-16): x Cumulonimbus on, y the field's sheets kept (Stratus/Nimbostratus), z Stratus on
             uniform vec4 u_Kinds;      // 0.13.0: x stratocumulus share, y convection (towers), z Cumulus switch (0.17.2: 1 on, 0 off, -1 off and the low deck empty), w cirrocumulus cover
             #ifdef ATMOSPHERA_FIELD
             uniform sampler2D u_FieldA; // 0.16.0: the synoptic field (FieldCompose): r coverage, g type, b stratiform, a life
@@ -55,7 +57,13 @@ final class CloudGlsl {
             #endif
 
             const float ATMOSPHERA_BIG = 1e9;
-            const float ATMOSPHERA_NEAR_BAND = 2200.0;
+            // 0.17.15: where the low deck's detail erosion fades out, by each sample's own distance (blocks), and the
+            // longest march step. Until 0.17.14 a ray entering the deck beyond 2200 blocks dropped the detail and two
+            // thirds of its steps at once: a level line through distant clouds, and steps of about 500 blocks whose
+            // per-frame jitter made far cumulus flicker.
+            const float ATMOSPHERA_DETAIL_FADE_START = 2600.0;
+            const float ATMOSPHERA_DETAIL_FADE_END = 5200.0;
+            const float ATMOSPHERA_MAX_STEP = 250.0;
 
             // The light march's step growth: 4 steps grow 2.2x each (about 190 blocks, the 0.16 HIGH look).
             // 0.17.1 "Billow II": every tier keeps LOW's look and its 4 light steps; MEDIUM and HIGH only march more
@@ -63,27 +71,19 @@ final class CloudGlsl {
             // edge-only erosion, three scattering octaves, sky light shaded by the cloud above) is kept in
             // Atmosphera/archive/0.17.0-cloud-styles-and-billow-look.
             float atmosphera_lightGrowth() {
-                #ifdef ATMOSPHERA_LOOK_REACH
-                // 0.17.5 (AR-14, look_reach): the same 4 steps reach about 320 blocks (was 190), a tower's depth: its
+                // 0.17.5 (AR-14): the same 4 steps reach about 320 blocks (was 190), a tower's depth: its
                 // sunlit side shades the side away from the sun.
                 return 2.75;
-                #else
-                return 2.2;
-                #endif
             }
 
             // 0.17.0: the baked noise is 128³ (shape) and 64³ (detail), twice the computed sizes. 0.17.1: every tier reads
             // one mip level coarser (was LOW only), the old resolution: LOW's look.
             const float ATMOSPHERA_NOISE_BIAS = 1.0;
 
-            // 0.17.5 (AR-14, look_mip): near clouds read the baked noise at full resolution, easing to one level coarser
+            // 0.17.5 (AR-14): near clouds read the baked noise at full resolution, easing to one level coarser
             // by about 500 blocks (lod 1); the distance looks as before.
             float atmosphera_noiseBias(float lod) {
-                #ifdef ATMOSPHERA_LOOK_MIP
                 return min(lod, ATMOSPHERA_NOISE_BIAS);
-                #else
-                return ATMOSPHERA_NOISE_BIAS;
-                #endif
             }
 
             // How far the light march reaches: 10 blocks first, then growing (the sum of the steps).
@@ -190,8 +190,8 @@ final class CloudGlsl {
             // 0.13.0 "Cloud life": where the last atmosphera_weatherEx sample is in its cloud's life, 0 (dissolved) .. 1
             // (mature); 0.6 is neutral (cell borders, the life cycle off).
             float atmosphera_life = 0.6;
-            // 0.17.5 (AR-14): look_variety, the cloud's own variation at the last weather lookup (weather BA, -1..1);
-            // look_ao, the top (height fraction) the profile gave the last sample.
+            // 0.17.5 (AR-14): the cloud's own variation at the last weather lookup (weather BA, -1..1);
+            // and the top (height fraction) the profile gave the last sample.
             vec2 atmosphera_var = vec2(0.0);
             float atmosphera_top = 1.0;
 
@@ -295,17 +295,18 @@ final class CloudGlsl {
                 // cloud distance).
                 vec4 fo = textureLod(u_FieldA, (xz + u_FieldOff.xy) * u_FieldOff.z + 0.5, 0.0);
                 atmosphera_life = fo.a;
-                return vec4(fo.rgb, 0.0);
+                return vec4(fo.r, fo.g, fo.b * u_Kinds2.y, 0.0);
                 #endif
                 vec4 fa = vec4(0.0);
                 if (fw > 0.0) {
                     fa = textureLod(u_FieldA, (xz + u_FieldOff.xy) * u_FieldOff.z + 0.5, 0.0);
                     if (fw >= 1.0) {
                         atmosphera_life = fa.a;
-                        #ifdef ATMOSPHERA_LOOK_VARIETY
-                        atmosphera_var = textureLod(u_Weather, xz * u_Scale.z + u_WeatherOff.xy, 0.0).ba * 2.0 - 1.0;
-                        #endif
-                        return vec4(fa.r, fa.g, fa.b, 0.0);
+                        // 0.17.6 (AR-15): the light march keeps the view sample's variation (no fetch per light step).
+                        if (!atmosphera_cheap) {
+                            atmosphera_var = textureLod(u_Weather, xz * u_Scale.z + u_WeatherOff.xy, 0.0).ba * 2.0 - 1.0;
+                        }
+                        return vec4(fa.r, fa.g, fa.b * u_Kinds2.y, 0.0);
                     }
                 }
                 #endif
@@ -317,7 +318,7 @@ final class CloudGlsl {
                 if (u_Local.z > 0.5) {
                     vec3 reg = atmosphera_rayRegion.x >= 0.0 ? atmosphera_rayRegion : vec3(u_Local.x, u_Local.y, 0.0);
                     c *= (1.0 - 0.55 * reg.x) / max(1.0 - 0.55 * u_Local.x, 0.2);
-                    strat = clamp(strat + (reg.y - u_Local.y) * 0.35, 0.0, 1.0);
+                    strat = clamp(strat + (reg.y - u_Local.y) * 0.35 * u_Kinds2.z, 0.0, 1.0);
                     lift = reg.z;
                     c = clamp(c + lift * 0.22 * smoothstep(0.05, 0.3, c + 0.1), 0.0, 1.0);
                 }
@@ -343,7 +344,7 @@ final class CloudGlsl {
                 #ifdef ATMOSPHERA_FIELD
                 if (fw > 0.0) {
                     atmosphera_life = mix(atmosphera_life, fa.a, fw);
-                    return mix(vec4(lc, w.g, strat, lift), vec4(fa.r, fa.g, fa.b, 0.0), fw);
+                    return mix(vec4(lc, w.g, strat, lift), vec4(fa.r, fa.g, fa.b * u_Kinds2.y, 0.0), fw);
                 }
                 #endif
                 return vec4(lc, w.g, strat, lift);
@@ -353,7 +354,7 @@ final class CloudGlsl {
                 return atmosphera_weatherEx(xz).xy;
             }
 
-            // A position anchored to the drifting low deck (blocks, within one weather tile), for patterns that must not
+            // A position anchored to the drifting low deck (blocks, within 64 weather tiles), for patterns that must not
             // follow the camera (mammatus, rain streaks).
             vec2 atmosphera_lowWorld(vec2 xz) {
                 return xz + u_WeatherOff.xy / u_Scale.z;
@@ -432,14 +433,10 @@ final class CloudGlsl {
                 // 0.13.0: a growing cloud rises, a dying one sinks (life 0.6 neutral). 0.17.2 (AR-10): at most +-10%
                 // (the life now stays within 0.3 to 0.9).
                 top *= 1.0 + 0.33 * (atmosphera_life - 0.6) * (1.0 - u_Type.x);
-                #ifdef ATMOSPHERA_LOOK_VARIETY
                 // 0.17.5 (AR-14): neighbouring heaped clouds differ: tops from humilis to congestus (+-30%), and some
                 // bases a little higher (up to 7% of the deck). Sheets keep their deck.
                 top *= 1.0 + 0.3 * atmosphera_var.x * (1.0 - u_Type.x);
                 float base = 0.07 * max(atmosphera_var.y, 0.0) * (1.0 - u_Type.x);
-                #else
-                float base = 0.0;
-                #endif
                 top = mix(top, 1.0, u_Type.y * smoothstep(0.3, 0.75, type));
                 atmosphera_top = top;
                 // Sheets keep a flatter top than heaped cumulus.
@@ -451,8 +448,9 @@ final class CloudGlsl {
                 return (u_Camera.x + p.y + dot(p.xz, p.xz) * u_Camera.z - u_Deck.x) / u_Deck.y;
             }
 
-            // Cloud density 0..1 at camera-relative p. Cheap where the weather map says clear.
-            float atmosphera_density(vec3 p, float lod, bool detail) {
+            // Cloud density 0..1 at camera-relative p. Cheap where the weather map says clear. 0.17.15: detail is the
+            // strength of the detail erosion, 0..1 (was on or off).
+            float atmosphera_density(vec3 p, float lod, float detail) {
                 atmosphera_shelfShare = 0.0;
                 atmosphera_pouch = vec3(0.0);
                 float h = atmosphera_heightFrac(p);
@@ -493,7 +491,7 @@ final class CloudGlsl {
                 #if defined(ATMOSPHERA_FIELD) && !defined(ATMOSPHERA_FIELD_NO_CONVECTION)
                 // 0.16.0: congestus and cumulonimbus wherever the field grew them, not only in thunder; their anvils
                 // spread with the field's wind, further in a strong one.
-                convection = max(convection, atmosphera_fieldW * smoothstep(0.6, 0.85, wt.y));
+                convection = max(convection, atmosphera_fieldW * smoothstep(0.6, 0.85, wt.y) * u_Kinds2.x);
                 if (atmosphera_rayField.z > 0.0) {
                     anvilWind = atmosphera_rayField.xy;
                     anvilReach = 900.0 * (0.5 + atmosphera_rayField.z);
@@ -546,6 +544,14 @@ final class CloudGlsl {
                 if (prof < 0.003 && extras <= 0.0) {
                     return 0.0;
                 }
+                // 0.17.6 (AR-15): no cloud can form here, so no shape fetch. Heaped cloud is (shape * prof - (1 - lc)) and
+                // stratocumulus (at most shape * scProf - (1 - lc)), both 0 for any shape <= 1 when the profile is under
+                // 1 - lc; a sheet (strat) or a storm extra still needs the shape.
+                float scW = (1.0 - strat) * u_Kinds.x * (1.0 - smoothstep(0.4, 0.7, wt.y));
+                float scProf = scW > 0.01 ? smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(0.24, 0.32, h)) : 0.0;
+                if (strat <= 0.001 && extras <= 0.0 && max(prof, scProf) <= 1.0 - lc) {
+                    return 0.0;
+                }
                 float yWorld = u_Camera.x + p.y;
                 vec4 s = textureLod(u_Shape, vec3(p.x * u_Scale.x + u_ShapeOff.x, yWorld * u_Scale.x,
                         p.z * u_Scale.x + u_ShapeOff.y), lod + atmosphera_noiseBias(lod));
@@ -577,11 +583,9 @@ final class CloudGlsl {
                 #endif
                 // 0.13.0: stratocumulus, where the type field is low: broad flat-topped cells in rolls across the wind
                 // (cloud streets), softer edged; most after rain, and in cold biomes.
-                float scW = (1.0 - strat) * u_Kinds.x * (1.0 - smoothstep(0.4, 0.7, wt.y));
                 if (scW > 0.01) {
                     vec2 lw = atmosphera_lowWorld(p.xz);
                     float roll = 0.5 + 0.5 * sin(dot(lw, vec2(-u_Storm.z, u_Storm.y)) * (6.2831853 / 300.0) + (s.g - 0.5) * 4.0);
-                    float scProf = smoothstep(0.0, 0.05, h) * (1.0 - smoothstep(0.24, 0.32, h));
                     float sc = clamp((mix(shape, s.g, 0.35) * scProf * mix(0.6, 1.0, roll) - (1.0 - lc))
                             / max(lc + u_Type.z + 0.2, 1e-3), 0.0, 1.0) * lc;
                     cum = mix(cum, sc, scW);
@@ -598,21 +602,16 @@ final class CloudGlsl {
                 float sh = shelf * smoothstep(0.2, 0.65, shape);
                 float d = max(base, sh);
                 atmosphera_shelfShare = sh > 0.0 ? clamp((sh - base) / sh * 3.0, 0.0, 1.0) : 0.0;
-                if (detail && d > 0.0 && u_Type.w > 0.0) {
+                if (detail > 0.0 && d > 0.0 && u_Type.w > 0.0) {
                     vec3 dq = vec3(p.x * u_Scale.y + u_ShapeOff.z, yWorld * u_Scale.y, p.z * u_Scale.y + u_ShapeOff.w);
                     vec4 dn = textureLod(u_Detail, dq, atmosphera_noiseBias(lod));
                     float n = dn.r;
-                    #ifdef ATMOSPHERA_LOOK_BILLOW
-                    // 0.17.5 (AR-14, look_billow): wispy bases, eroded where the Worley cells are (n is high at their
+                    // 0.17.5 (AR-14): wispy bases, eroded where the Worley cells are (n is high at their
                     // centres); round billowing tops and sides, eroded between the baked round billows at three sizes
                     // (detail GBA). Before, it ran the other way (pitted tops, which read blocky), and turned over only
                     // a third of the way up.
                     float billow = dot(dn.gba, vec3(0.55, 0.3, 0.15));
                     float erode = mix(n, 1.0 - billow, smoothstep(0.03, 0.25, h));
-                    #else
-                    // Wispy, torn bases; billowing tops.
-                    float erode = mix(1.0 - n, n, clamp(h * 3.0, 0.0, 1.0));
-                    #endif
                     // 0.13.0: a dissolving cloud frays (more erosion), a growing one is crisp.
                     float fray = 1.0 + 0.9 * max(0.6 - atmosphera_life, 0.0) - 0.3 * max(atmosphera_life - 0.6, 0.0);
                     #if defined(ATMOSPHERA_FIELD) && !defined(ATMOSPHERA_FIELD_NO_FRAY)
@@ -620,7 +619,7 @@ final class CloudGlsl {
                     fray *= 1.0 + 0.8 * atmosphera_rayField.z * (1.0 - smoothstep(0.2, 0.5, wt.y))
                             * (1.0 - smoothstep(0.1, 0.4, h));
                     #endif
-                    d = clamp(atmosphera_remap(d, erode * u_Type.w * fray, 1.0, 0.0, 1.0), 0.0, 1.0);
+                    d = clamp(atmosphera_remap(d, erode * u_Type.w * fray * detail, 1.0, 0.0, 1.0), 0.0, 1.0);
                 }
                 return d;
             }
@@ -636,6 +635,45 @@ final class CloudGlsl {
                 float fibre = a * 0.62 + b * 0.38;
                 float field = smoothstep(0.42, 0.72, textureLod(u_LayerTex, uv * 0.31 + vec2(0.13, 0.29), max(lod - 1.7, 0.0)).g);
                 return smoothstep(0.52, 0.8, fibre) * field * u_Layers.w;
+            }
+
+            // 0.17.11 (AR-17): cirrocumulus, a mackerel sky: closely packed cloudlets of mixed sizes, in ripples that come
+            // and go from place to place, in ragged patches that thin out into small grains at the edges (the cover sets
+            // the cells' threshold, so a patch frays instead of fading evenly). 0.17.7's version thresholded the cells by
+            // a regular wave, which left a grid of separate dots. The rows keep one bearing: rows that follow the wind
+            // slide by many widths when it turns (as the cloud streets did until 0.17.4). Each fetch is read at the mip
+            // its scale matches. x the amount, y the coarse cells (for the sun-side shading); warped the warped position.
+            const mat2 ATMOSPHERA_CC_R1 = mat2(0.9, 0.43, -0.43, 0.9);
+            const mat2 ATMOSPHERA_CC_R2 = mat2(0.62, -0.78, 0.78, 0.62);
+
+            vec2 atmosphera_cirrocumulus(vec2 cuv, float clod, out vec2 warped) {
+                warped = cuv;
+                float env = textureLod(u_LayerTex, cuv * 0.27 + vec2(0.61, 0.07), max(clod - 1.9, 0.0)).g;
+                if (env < 0.26) {
+                    return vec2(0.0);
+                }
+                vec4 m = textureLod(u_LayerTex, cuv * 1.7 + vec2(0.37, 0.11), clod + 0.77);
+                float cover = smoothstep(0.36, 0.7, env + (m.a - 0.5) * 0.18);
+                if (cover < 0.004) {
+                    return vec2(0.0);
+                }
+                vec2 slow = textureLod(u_LayerTex, cuv * 0.45 + vec2(0.17, 0.63), max(clod - 1.1, 0.0)).ag;
+                vec2 w = cuv + (slow - 0.5) * 0.16 + (m.ag - 0.5) * 0.03;
+                warped = w;
+                // The ripples, gone where a row is only a few texels of the sheet's mip (towards the horizon).
+                float ripple = sin(dot(w, vec2(0.39, 0.92)) * 150.0 + (m.r - 0.5) * 3.0) * 0.5
+                        * (1.0 - smoothstep(2.5, 4.0, clod)) * mix(0.1, 0.32, smoothstep(0.35, 0.65, slow.x * 0.6 + m.g * 0.4));
+                float c1 = textureLod(u_LayerTex, ATMOSPHERA_CC_R1 * w * 1.3 + vec2(0.3, 0.8), clod + 0.38).b;
+                // The fine octave fades out where its cells shrink under a few pixels (towards the horizon).
+                float fineW = 1.0 - smoothstep(1.2, 2.8, clod);
+                float c2 = fineW > 0.01
+                        ? textureLod(u_LayerTex, ATMOSPHERA_CC_R2 * w * 3.1 + vec2(0.71, 0.19), clod + 1.63).b : 0.0;
+                float cells = mix(c1, c1 * 0.62 + c2 * 0.38, fineW) + ripple;
+                float edge = mix(0.7, 0.34, cover);
+                float pebbles = smoothstep(edge, edge + 0.46, cells);
+                // A faint ice veil the cloudlets sit in.
+                float amount = (pebbles * mix(0.5, 0.9, cover) + 0.07 * cover * m.r) * smoothstep(0.0, 0.25, cover);
+                return vec2(clamp(amount * u_Kinds.w, 0.0, 1.0), c1);
             }
 
             // Altocumulus (0.1.6): four forms, each over regions of a kilometre or two, blended at the borders, so one
@@ -762,8 +800,12 @@ final class CloudGlsl {
                     }
                     t += step;
                     atmosphera_cheap = true;
-                    od += atmosphera_density(p + u_LightDir.xyz * t, 1.0, false) * step;
+                    od += atmosphera_density(p + u_LightDir.xyz * t, 1.0, 0.0) * step;
                     atmosphera_cheap = false;
+                    // 0.17.6 (AR-15): past this depth every light term is under about 1/500 of the sun's: no more steps.
+                    if (od * u_Deck.w > 24.0) {
+                        break;
+                    }
                     step *= growth;
                 }
                 return od * u_Deck.w;
@@ -859,16 +901,23 @@ final class CloudGlsl {
                 if (seg.x >= seg.y || u_Kinds.z < -0.5) {
                     return vec4(shaftLight, shaftT);
                 }
-                bool far = seg.x > ATMOSPHERA_NEAR_BAND;
-                int steps = far ? max(3, u_Info.z / 3) : u_Info.z;
+                // 0.17.15: the steps ease from the full count to a third between 1500 and 3500 blocks of entry, and no
+                // step is longer than ATMOSPHERA_MAX_STEP (never more steps than the full count).
+                float farF = smoothstep(1500.0, 3500.0, seg.x);
+                int steps = int(mix(float(u_Info.z), float(max(3, u_Info.z / 3)), farF) + 0.5);
+                steps = min(max(steps, int(ceil((seg.y - seg.x) / ATMOSPHERA_MAX_STEP))), max(u_Info.z, 3));
                 // 0.2.5: from above the deck the rays cross it at a slant and most of them meet the deck's sunlit
                 // top first; two thirds of the steps are enough there (flying over the clouds cost the most).
                 if (u_Camera.x > u_Deck.x + u_Deck.y) {
                     steps = max(6, steps * 2 / 3);
                 }
                 float dt = (seg.y - seg.x) / float(steps);
-                float lod = far ? 2.0 : clamp(log2(seg.x / 500.0 + 1.0), 0.0, 2.0);
-                bool detail = u_Flags.x > 0.5 && !far;
+                // 0.17.10: the noise level once per ray again, from where it enters the deck. 0.17.6 took it per sample
+                // from the sample's own distance: no faster in fair weather (measured), and it softened the cumulus
+                // a few hundred blocks out.
+                // (0.17.15: no far override; it is 2 from 1500 blocks on anyway.)
+                float lod = clamp(log2(seg.x / 500.0 + 1.0), 0.0, 2.0);
+                bool detailOn = u_Flags.x > 0.5;
                 float mu = dot(dir, u_LightDir.xyz);
                 // 0.12.0: a wider, lower forward lobe, capped at 6x the even scattering (it was about 27x at the sun, so
                 // thin cloud over the sun burned to white), and less of the sun's light added right where the sky has
@@ -885,11 +934,7 @@ final class CloudGlsl {
                 // deck glowed).
                 float phaseMulti = mix(0.0795775, atmos_henyeyGreenstein(mu, 0.3), 0.5);
                 // 0.2.0 (u_March.z): a third, softer scattering octave lifts deep cumulus cores (hoisted per ray).
-                #ifdef ATMOSPHERA_LOOK_MULTI
                 float phase3 = atmos_henyeyGreenstein(mu, 0.15);
-                #else
-                float phase3 = u_March.z > 0.5 ? atmos_henyeyGreenstein(mu, 0.1) : 0.0;
-                #endif
                 // 0.12.1: the light march reaches about 10 / 80 / 190 blocks (LOW / MEDIUM / HIGH) into a deck up to about
                 // 290 deep; the rest of a closed deck above a sample shades it too (a thick overcast was lit as if thin,
                 // white straight overhead at noon). Estimated from the sample's own density over the deck left above it
@@ -908,7 +953,7 @@ final class CloudGlsl {
                 float t = seg.x + dt * jitter;
                 // 0.2.0 (u_March.x): with the camera in or just under the deck, near steps spaced evenly in 1/t, so
                 // the first steps are not hundreds of blocks apart in front of the camera.
-                bool disparity = u_March.x > 0.5 && !far && seg.x < 400.0;
+                bool disparity = u_March.x > 0.5 && seg.x < 400.0;
                 float invN = 1.0 / max(seg.x, 16.0);
                 float invF = 1.0 / seg.y;
                 int taken = 0;
@@ -928,7 +973,8 @@ final class CloudGlsl {
                     // 0.16.1: the sample's zone; its light march below keeps it (within the zone's margin).
                     atmosphera_fieldZone = t < atmosphera_tCore ? 0 : t >= atmosphera_tOut ? 2 : 1;
                     #endif
-                    float d = atmosphera_density(p, lod, detail);
+                    float d = atmosphera_density(p, lod, detailOn
+                            ? 1.0 - smoothstep(ATMOSPHERA_DETAIL_FADE_START, ATMOSPHERA_DETAIL_FADE_END, t) : 0.0);
                     if (d > 0.0) {
                         // Read before the light march, which overwrites it.
                         float shade = 1.0 - 0.85 * atmosphera_shelfShare;
@@ -952,24 +998,15 @@ final class CloudGlsl {
                             // hanging tips catch the light from below and around (as in photographs of mammatus).
                             fill = mix(0.35, 1.5, smoothstep(0.05, 0.8, pouch.y)) * mix(0.75, 1.15, pouch.z);
                         }
-                        #ifdef ATMOSPHERA_LOOK_MULTI
-                        // 0.17.5 (AR-14, look_multi): two scattering octaves on every tier from the same optical depth
+                        // 0.17.5 (AR-14): two scattering octaves on every tier from the same optical depth
                         // (each half the energy and half the extinction of the one before, a softer lobe): lit edges,
                         // deeper cores.
                         float multi = exp(-od * 0.5 - extra * 0.5) * 0.5;
                         float third = exp(-od * 0.25 - extra * 0.3) * 0.25 * phase3;
-                        #else
-                        float multi = exp(-od * 0.25 - extra * 0.35) * 0.5;
-                        float third = u_March.z > 0.5 ? exp(-od * 0.0625) * 0.25 * phase3 : 0.0;
-                        #endif
-                        #ifdef ATMOSPHERA_LOOK_AO
-                        // 0.17.5 (AR-14, look_ao): the sky's light reaches a sample through the cloud above it, so cores
+                        // 0.17.5 (AR-14): the sky's light reaches a sample through the cloud above it, so cores
                         // and bases turn blue-grey and tops stay bright, without a sample: the profile's top and this
                         // sample's density.
                         float occlusion = mix(0.35, 1.0, exp(-sigma * max(topH - clamp(h, 0.0, 1.0), 0.0) * u_Deck.y * 0.35));
-                        #else
-                        float occlusion = 1.0;
-                        #endif
                         // 0.12.0: powder keeps a third of its darkening towards the sun (it switched off there).
                         float powderSide = max(0.5 - 0.5 * mu, 0.35);
                         float powder = mix(1.0, 1.0 - exp(-od * 2.0 - sigma * 30.0), u_AmbBottom.w * powderSide);
@@ -1018,6 +1055,12 @@ final class CloudGlsl {
                         return vec4(0.0, 0.0, 0.0, 1.0);
                     }
                     t0 = 0.0;
+                }
+                // 0.17.6 (AR-15): nothing of the layer, wherever a region lifts or sinks it (+-120 blocks), lies before
+                // the terrain or the distance limit: none of the fetches below.
+                vec2 reach = atmosphera_slab(u_Layers.x - 120.0, u_Layers.x + 120.0 + depth, dir, tMax);
+                if (reach.x >= reach.y) {
+                    return vec4(0.0, 0.0, 0.0, 1.0);
                 }
                 float tile = u_Scale.z * 3.0;
                 vec2 uv0 = (dir * t0).xz * tile + u_WeatherOff.xy * 3.0;
@@ -1109,19 +1152,29 @@ final class CloudGlsl {
                 float amount;
                 float shade = 1.0;
                 float altoAlbedo = 1.0;
+                float ccAmount = 0.0;
+                float ccShade = 1.0;
                 // Path length through a thin layer grows at grazing angles (with curvature, roughly).
                 float slope = max(abs(dir.y + 2.0 * t * dot(dir.xz, dir.xz) * u_Camera.z), 0.06);
                 if (cirrus) {
                     float clod = atmosphera_sheetLod(t, slope, u_Scale.w);
-                    amount = atmosphera_cirrus(p.xz, clod);
+                    // 0.17.7 (AR-16): no cirrus fetches with Cirrus off (the cirrocumulus may still be on).
+                    amount = u_Layers.w > 0.0 ? atmosphera_cirrus(p.xz, clod) : 0.0;
                     if (u_Kinds.w > 0.01) {
-                        // 0.13.0: cirrocumulus, a mackerel sky: tiny cloudlets in ripples across the wind, in patches.
+                        // 0.13.0: cirrocumulus, a mackerel sky. 0.17.7 (AR-17): its own optical depth and lighting
+                        // (atmosphera_cirrocumulus), no longer cirrus brightened by max().
                         vec2 cuv = p.xz * u_Scale.w + u_WeatherOff.zw;
-                        float patch = smoothstep(0.4, 0.7, textureLod(u_LayerTex, cuv * 0.27 + vec2(0.61, 0.07), max(clod - 1.9, 0.0)).g);
-                        float cells = textureLod(u_LayerTex, mat2(0.9, 0.43, -0.43, 0.9) * cuv * 2.0 + vec2(0.3, 0.8), clod + 1.0).b;
-                        float ripple = 0.5 + 0.5 * sin(dot(cuv, vec2(-u_Storm.z, u_Storm.y)) * 340.0 + cells * 3.0);
-                        float cc = smoothstep(0.5, 0.78, cells * (0.7 + 0.3 * ripple)) * patch * u_Kinds.w;
-                        amount = max(amount, cc * 0.75);
+                        vec2 ccWarped;
+                        vec2 cc = atmosphera_cirrocumulus(cuv, clod, ccWarped);
+                        ccAmount = cc.x;
+                        if (ccAmount > 0.004) {
+                            // Each cloudlet is lit on its sun side and shaded on the far side: its coarse cells a little
+                            // towards the sun against here (one fetch).
+                            vec2 toLight = u_LightDir.xz / max(length(u_LightDir.xz), 1e-3);
+                            float sunward = textureLod(u_LayerTex, ATMOSPHERA_CC_R1 * (ccWarped + toLight * 0.0043) * 1.3
+                                    + vec2(0.3, 0.8), clod + 0.38).b;
+                            ccShade = clamp(1.0 - (sunward - cc.y) * 2.6, 0.45, 1.3) * mix(1.0, 0.85, u_LightDir.w);
+                        }
                     }
                 } else {
                     vec2 uv;
@@ -1139,7 +1192,7 @@ final class CloudGlsl {
                         shade = mix(clamp(1.0 - (towards - here) * 2.2, 0.35, 1.3), 1.0, u_Type.x);
                     }
                 }
-                if (amount < 0.003) {
+                if (amount < 0.003 && ccAmount < 0.003) {
                     return vec4(0.0, 0.0, 0.0, 1.0);
                 }
                 float tau = amount * (cirrus ? 0.45 : 1.4) / slope;
@@ -1155,6 +1208,20 @@ final class CloudGlsl {
                     float headroom = 1.0 - 0.2 * u_LightDir.w * smoothstep(0.9, 1.0, mu);
                     s = u_LightColHigh.rgb * phase * 12.566 * 0.95 * exp(-tau * 0.3) * headroom
                             + u_AmbTop.rgb * u_AmbTop.w * 1.05 + u_AmbSun.rgb * 0.6 * (0.4 + 0.6 * max(mu, 0.0));
+                    if (ccAmount > 0.003) {
+                        // 0.17.7 (AR-17): cirrocumulus, denser than the cirrus, lit like small clouds: a softer forward
+                        // lobe, the sun side bright and the far side in the sky's light from below, with its own depth.
+                        float tauCC = ccAmount * 1.1 / slope;
+                        float phaseCC = min(mix(0.0795775, 0.65 * atmos_henyeyGreenstein(mu, 0.6)
+                                + 0.35 * atmos_henyeyGreenstein(mu, -0.2), u_LightCol.w), 0.26);
+                        vec3 sCC = u_LightColHigh.rgb * phaseCC * 12.566 * 0.95 * headroom * ccShade
+                                * (exp(-tauCC * 0.45) * 0.7 + exp(-tauCC * 0.15) * 0.3)
+                                + mix(u_AmbBottom.rgb, u_AmbTop.rgb, clamp(ccShade * 0.7, 0.3, 1.0)) * u_AmbTop.w
+                                + u_AmbSun.rgb * 0.7 * (0.4 + 0.6 * max(mu, 0.0)) * clamp(ccShade, 0.5, 1.2);
+                        float tauAll = tau + tauCC;
+                        s = mix(s, sCC, tauCC / max(tauAll, 1e-5));
+                        alpha = 1.0 - exp(-tauAll);
+                    }
                 } else {
                     // Softer forward glow than cirrus, capped: small bright clumps near the sun read as glitter (0.1.3).
                     float phase = min(mix(0.0795775, 0.75 * atmos_henyeyGreenstein(mu, 0.55) + 0.25 * atmos_henyeyGreenstein(mu, -0.2), u_LightCol.w), 0.25);
@@ -1201,9 +1268,8 @@ final class CloudGlsl {
                 return layer;
             }
 
-            void main() {
-                vec2 uv = v_Uv;
-                vec3 dir = atmosphera_viewDir(uv);
+            // The march limit along dir at screen uv: the scene's depth, and LOD terrain that is not in it.
+            float atmosphera_limit(vec2 uv, vec3 dir) {
                 float depth = texture(u_Depth, uv).r;
                 float tMax = u_Camera.y;
                 if (depth < 1.0) {
@@ -1217,10 +1283,33 @@ final class CloudGlsl {
                         tMax = min(tMax, dh / max(dot(dir, u_Forward.xyz), 1e-3));
                     }
                 }
+                return tMax;
+            }
+
+            void main() {
+                // 0.17.8 (AR-15), quarter march (u_Sub.z > 0, MEDIUM and HIGH): each texel of this half-resolution target
+                // marches one full-resolution pixel of its 2x2 block, a different one each frame (u_Sub.xy); the resolve
+                // rebuilds the rest from earlier frames, the thin decks too (0.17.12; until then they were drawn at the
+                // texel's centre and only enlarged, so small cirrocumulus blurred).
+                bool quarter = u_Sub.z > 0.0;
+                vec2 px = quarter ? vec2(ivec2(gl_FragCoord.xy) * 2) + u_Sub.xy : gl_FragCoord.xy;
+                vec2 uv = quarter ? (px + 0.5) / u_Sub.zw : v_Uv;
+                vec3 dir = atmosphera_viewDir(uv);
+                float tMax = atmosphera_limit(uv, dir);
                 float jitter = 0.5;
-                if (u_Flags.y > 0.5) {
-                    jitter = fract(atmos_ign(gl_FragCoord.xy)
-                            + float(u_Info.y) * 0.61803398875);
+                if (u_Flags.y > 2.5) {
+                    // 0.17.19: test knob cloud_jitter=half (CloudPass.JITTER_TEST): every sample mid-step.
+                    jitter = 0.5;
+                } else if (u_Flags.y > 1.5) {
+                    // 0.17.19: test knob cloud_jitter=fixed: each pixel keeps its own offset, frame after frame.
+                    jitter = atmos_ign(px);
+                } else if (u_Flags.y > 0.5) {
+                    // 0.17.15: with the quarter march a pixel is marched every 4th frame, so the sequence counts its
+                    // visits. 0.17.16: the noise pattern itself moves each frame (Jimenez 2014's animated interleaved
+                    // gradient noise), no longer the same pattern plus a golden-ratio step: that left slow beats,
+                    // coherent over a whole cloud, that pulsed its brightness by about 3 of 255 every second or so.
+                    float k = float((quarter ? u_Info.y / 4 : u_Info.y) % 64);
+                    jitter = atmos_ign(px + 5.588238 * k);
                 }
 
                 float tLow;
@@ -1230,7 +1319,11 @@ final class CloudGlsl {
                 vec3 hazeCol = atmosphera_hazeColour(dir);
                 low = atmosphera_haze(low, tLow, hazeCol, dir.y);
                 vec4 mid = vec4(0.0, 0.0, 0.0, 1.0);
-                if (u_Layers.z > 0.0) {
+                // 0.17.6 (AR-15): from below the low deck's top every ray meets the low deck before the higher ones; where
+                // it lets through under 1% they cannot show, so they are not marched.
+                bool underLow = u_Camera.x < u_Deck.x + u_Deck.y;
+                bool hidden = underLow && low.a < 0.01;
+                if (u_Layers.z > 0.0 && !hidden) {
                     if (u_Alto.x > 0.5) {
                         // 0.8.0: the altocumulus is a thin volume. It joins the low deck's output, in their order along the
                         // ray, so it shares the temporal resolve; the distance for reprojection is weighted by what each adds.
@@ -1249,7 +1342,8 @@ final class CloudGlsl {
                         mid = atmosphera_haze(atmosphera_sheet(u_Layers.x, dir, tMax, false, tMid), tMid, hazeCol, dir.y);
                     }
                 }
-                vec4 high = u_Layers.w > 0.0 ? atmosphera_sheet(u_Layers.y, dir, tMax, true, tHigh) : vec4(0.0, 0.0, 0.0, 1.0);
+                vec4 high = (u_Layers.w > 0.0 || u_Kinds.w > 0.0) && !(underLow && low.a * mid.a < 0.01)
+                        ? atmosphera_sheet(u_Layers.y, dir, tMax, true, tHigh) : vec4(0.0, 0.0, 0.0, 1.0);
                 high = atmosphera_haze(high, tHigh, hazeCol, dir.y);
 
                 // 0.2.7: the thin decks go to their own target, outside the temporal resolve (they are analytic, with no
@@ -1267,6 +1361,9 @@ final class CloudGlsl {
                 float trans = low.a;
                 thin.rgb *= grade;
                 float dist = tLow > 0.0 && low.a < 0.98 ? tLow : tMax;
+                // 0.17.12: the nearer thin deck's distance, for the quarter march's reconstruction (where its plane is, also
+                // where it holds no cloud: a neighbouring pixel's history may).
+                float tThin = tHigh >= 0.0 && tMid >= 0.0 ? min(tHigh, tMid) : max(tHigh, tMid);
                 if (u_Flags.z > 0.5) {
                     int view = int(u_Flags.z + 0.5);
                     if (view == 1) {
@@ -1282,7 +1379,7 @@ final class CloudGlsl {
                 }
                 fragThin = thin;
                 fragColor = vec4(light, trans);
-                fragDepth = vec4(dist, tMax, 0.0, trans * thin.a);
+                fragDepth = vec4(dist, tMax, tThin > 0.0 ? tThin : tMax, trans * thin.a);
             }
             """;
 
@@ -1305,7 +1402,8 @@ final class CloudGlsl {
                 float tMid = -1.0;
                 float tHigh = -1.0;
                 vec4 mid = u_Layers.z > 0.0 ? atmosphera_sheet(u_Layers.x, dir, tMax, false, tMid) : vec4(0.0, 0.0, 0.0, 1.0);
-                vec4 high = u_Layers.w > 0.0 ? atmosphera_sheet(u_Layers.y, dir, tMax, true, tHigh) : vec4(0.0, 0.0, 0.0, 1.0);
+                vec4 high = u_Layers.w > 0.0 || u_Kinds.w > 0.0 ? atmosphera_sheet(u_Layers.y, dir, tMax, true, tHigh)
+                        : vec4(0.0, 0.0, 0.0, 1.0);
                 vec3 hazeCol = atmosphera_hazeColour(dir);
                 low = atmosphera_haze(low, tLow, hazeCol, dir.y);
                 mid = atmosphera_haze(mid, tMid, hazeCol, dir.y);
@@ -1376,6 +1474,131 @@ final class CloudGlsl {
                 }
                 vec4 h = clamp(texture(u_History, prev), lo, hi);
                 fragColor = mix(c, h, edge ? 0.5 : 0.88);
+            }
+            """;
+
+    /**
+     * 0.17.8 (AR-15), quarter march: the full-resolution clouds from a half-resolution march that took one pixel of each
+     * 2x2 block this frame (u_Info.yz). That pixel blends its new value into its history; the other three keep their
+     * reprojected history, clipped to the new neighbourhood's spread (mean +- 1.25 sigma, so a cloud that moved or
+     * changed does not leave a ghost); with no history, the half-resolution march upsampled. Three outputs: the clouds
+     * (the next frame's history), the depth target at full resolution (for the composite and other mods), and since
+     * 0.17.12 the thin decks, rebuilt the same way with a history and a distance of their own. They have no march noise,
+     * so a fresh pixel counts for more, the range is wider (grains finer than the march's grid survive) and the history
+     * is read with a sharp filter (a bilinear read every frame would soften them again in motion).
+     */
+    static final String RECON = """
+            uniform sampler2D u_Low;
+            uniform sampler2D u_LowDepth;
+            uniform sampler2D u_History;
+            uniform mat4 u_InvViewProj;
+            uniform ivec4 u_Info;   // x history valid, yz this frame's pixel in each 2x2 block
+            uniform sampler2D u_Thin;         // this frame's thin decks (half resolution)
+            uniform sampler2D u_ThinHistory;  // last frame's, full resolution
+            in vec2 v_Uv;
+            layout(location = 0) out vec4 fragColor;
+            layout(location = 1) out vec4 fragDepth;
+            layout(location = 2) out vec4 fragThin;
+            """ + "%REPROJECT%" + """
+            // Catmull-Rom from five bilinear taps (the corners left out).
+            vec4 atmosphera_sharp(sampler2D tex, vec2 uv) {
+                vec2 size = vec2(textureSize(tex, 0));
+                vec2 st = uv * size;
+                vec2 c = floor(st - 0.5) + 0.5;
+                vec2 f = st - c;
+                vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+                vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+                vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+                vec2 w3 = f * f * (-0.5 + 0.5 * f);
+                vec2 w12 = w1 + w2;
+                vec2 t0 = (c - 1.0) / size;
+                vec2 t3 = (c + 2.0) / size;
+                vec2 t12 = (c + w2 / w12) / size;
+                vec4 sum = textureLod(tex, t12, 0.0) * (w12.x * w12.y)
+                        + textureLod(tex, vec2(t0.x, t12.y), 0.0) * (w0.x * w12.y)
+                        + textureLod(tex, vec2(t3.x, t12.y), 0.0) * (w3.x * w12.y)
+                        + textureLod(tex, vec2(t12.x, t0.y), 0.0) * (w12.x * w0.y)
+                        + textureLod(tex, vec2(t12.x, t3.y), 0.0) * (w12.x * w3.y);
+                return sum / (w12.x * w12.y + (w0.x + w3.x) * w12.y + w12.x * (w0.y + w3.y));
+            }
+
+            void main() {
+                ivec2 p = ivec2(gl_FragCoord.xy);
+                ivec2 size = textureSize(u_Low, 0);
+                ivec2 o = u_Info.yz;
+                ivec2 h = clamp(ivec2(floor(vec2(p - o) * 0.5)), ivec2(0), size - 1);
+                bool fresh = all(equal(p, h * 2 + o));
+                vec4 cur = texelFetch(u_Low, h, 0);
+                vec4 dep = texelFetch(u_LowDepth, h, 0);
+                vec4 curT = texelFetch(u_Thin, h, 0);
+                fragDepth = vec4(dep.xy, 0.0, dep.w);
+                // This pixel's place in this frame's grid (texel h's centre is pixel 2h + o).
+                vec2 hc = (vec2(p - o) * 0.5 + 0.5) / vec2(size);
+                // Neighbours marching to about the same limit only (the same side of a silhouette, as the resolve).
+                float limit = log(max(dep.y, 0.05));
+                bool edge = false;
+                vec4 m1 = vec4(0.0);
+                vec4 m2 = vec4(0.0);
+                vec4 t1 = vec4(0.0);
+                vec4 t2 = vec4(0.0);
+                float n = 0.0;
+                for (int y = -1; y <= 1; y++) {
+                    for (int x = -1; x <= 1; x++) {
+                        ivec2 q = clamp(h + ivec2(x, y), ivec2(0), size - 1);
+                        if (abs(log(max(texelFetch(u_LowDepth, q, 0).y, 0.05)) - limit) > 0.15) {
+                            edge = true;
+                            continue;
+                        }
+                        vec4 v = texelFetch(u_Low, q, 0);
+                        m1 += v;
+                        m2 += v * v;
+                        vec4 t = texelFetch(u_Thin, q, 0);
+                        t1 += t;
+                        t2 += t * t;
+                        n += 1.0;
+                    }
+                }
+                // Off an edge the smooth upsample; on one the texel itself (blending across it mixes sky and terrain).
+                vec4 spatial = edge ? cur : textureLod(u_Low, hc, 0.0);
+                vec4 here = fresh ? cur : spatial;
+                vec4 hereT = fresh || edge ? curT : textureLod(u_Thin, hc, 0.0);
+                fragThin = hereT;
+                if (u_Info.x == 0) {
+                    fragColor = here;
+                    return;
+                }
+                vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
+                vec3 dir = normalize(far.xyz / far.w);
+                vec2 prev = atmos_reproject(dir * max(dep.x, 1.0), 0.0);
+                // 0.17.15: how far this pixel moved on screen since last frame (full-resolution pixels). Where it is
+                // still, the history is clipped to a wider range and a fresh march counts for less: clipped tightly to
+                // one frame's single-sample neighbourhood, the history followed the march's noise, and the clouds
+                // strobed. In motion the tight clip and the old weight stay, so turning leaves no ghosts.
+                float still = 1.0 - smoothstep(0.25, 1.5, length((prev - v_Uv) * vec2(size * 2)));
+                vec4 mean = m1 / max(n, 1.0);
+                vec4 sigma = sqrt(max(m2 / max(n, 1.0) - mean * mean, vec4(0.0)));
+                float clip = mix(1.25, 2.0, still);
+                vec4 lo = min(mean - sigma * clip - 0.004, here);
+                vec4 hi = max(mean + sigma * clip + 0.004, here);
+                vec4 meanT = t1 / max(n, 1.0);
+                // No thin cloud in any neighbour: nothing to rebuild (hereT is empty).
+                if (meanT.a < 0.9995) {
+                    vec2 prevT = atmos_reproject(dir * max(dep.z, 1.0), 0.0);
+                    if (all(greaterThanEqual(prevT, vec2(0.0))) && all(lessThanEqual(prevT, vec2(1.0)))) {
+                        vec4 sigmaT = sqrt(max(t2 / max(n, 1.0) - meanT * meanT, vec4(0.0)));
+                        vec4 loT = min(meanT - sigmaT * 2.0 - 0.002, hereT);
+                        vec4 hiT = max(meanT + sigmaT * 2.0 + 0.002, hereT);
+                        vec4 histT = clamp(clamp(atmosphera_sharp(u_ThinHistory, prevT), loT, hiT),
+                                vec4(0.0), vec4(65000.0, 65000.0, 65000.0, 1.0));
+                        fragThin = fresh ? mix(histT, curT, 0.6) : (edge ? mix(histT, hereT, 0.5) : histT);
+                    }
+                }
+                if (any(lessThan(prev, vec2(0.0))) || any(greaterThan(prev, vec2(1.0)))) {
+                    fragColor = here;
+                    return;
+                }
+                vec4 hist = clamp(texture(u_History, prev), lo, hi);
+                fragColor = fresh ? mix(hist, cur, edge ? 0.6 : mix(0.3, 0.15, still)) : (edge ? mix(hist, here, 0.5) : hist);
             }
             """;
 
@@ -1549,7 +1772,7 @@ final class CloudGlsl {
                     if (i >= n) {
                         break;
                     }
-                    od += atmosphera_density(p0 + sun * t, 1.0, false) * dt;
+                    od += atmosphera_density(p0 + sun * t, 1.0, 0.0) * dt;
                     t += dt;
                 }
                 float trans = exp(-od * u_Deck.w);
@@ -1587,7 +1810,7 @@ final class CloudGlsl {
                     float t = seg.x + dt * 0.5;
                     float od = 0.0;
                     for (int i = 0; i < 24; i++) {
-                        od += atmosphera_density(dir * t, 1.0, false) * dt;
+                        od += atmosphera_density(dir * t, 1.0, 0.0) * dt;
                         t += dt;
                     }
                     trans = exp(-od * u_Deck.w);
