@@ -13,7 +13,6 @@ import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
 import com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Minecraft;
@@ -29,7 +28,7 @@ import org.lwjgl.system.MemoryStack;
 /**
  * Distant haze (0.6.0 "Air"): aerial perspective over the terrain, LOD terrain (NeoVoxy/Voxy in the scene depth,
  * Distant Horizons through the lib's LodHost) and everything else that is not sky. One full-resolution pass at the
- * lib's CLOUDS stage, before the clouds: {@code scene * T + haze * (1 - T)}, with T falling with distance beyond 96
+ * lib's CLOUDS stage: {@code scene * T + haze * (1 - T)}, with T falling with distance beyond 96
  * blocks (half at a couple of kilometres in clear weather, much nearer in rain), denser low down. The haze colour is
  * the drawn sky's horizon in the view's direction (Atmosphera's sky-view table, so it glows towards the sun) mixed with
  * the fog colour (the biome's air); without Atmosphera's sky, the fog colour. Vanilla's fog still ends the render
@@ -111,7 +110,7 @@ public final class HazePass {
         FrameUniforms.update(frame);
         float partial = ctx.partialTick();
         float thunder = level.getThunderLevel(partial);
-        float rain = CloudWeather.wetness(level.getRainLevel(partial), thunder);
+        float rain = Wetness.now(level, partial);
         // Distance (beyond the start) at which half the light is lost.
         float half = 2600f / Math.max(0.05f, amount * AirFog.hazeScale() * AirFog.stormHazeScale(rain))
                 * (1f - 0.55f * rain - 0.15f * thunder);

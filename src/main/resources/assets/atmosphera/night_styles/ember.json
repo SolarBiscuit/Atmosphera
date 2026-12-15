@@ -1,7 +1,7 @@
 {
   "image": "atmosphera:textures/night/ember.jpg",
-  "width": 4511,
-  "height": 1642,
+  "width": 4096,
+  "height": 1491,
   "fov": 100,
   "tint": [
     0.1289,

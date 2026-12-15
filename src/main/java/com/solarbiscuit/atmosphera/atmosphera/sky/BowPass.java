@@ -11,7 +11,6 @@ import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -25,8 +24,8 @@ import org.lwjgl.system.MemoryStack;
 
 /**
  * Rainbows, moonbows and fogbows (0.7.0 "Optics"): light bent back by drops in the air between the eye and the scene,
- * so they are drawn over the clouds and the far terrain, not in the sky behind them. One full-screen pass at the lib's
- * CLOUDS stage, after the clouds, and only while a bow shows (rare); it costs nothing otherwise.
+ * so they are drawn over the far terrain, not in the sky behind it. One full-screen pass at the lib's
+ * CLOUDS stage, after the haze, and only while a bow shows (rare); it costs nothing otherwise.
  * <p>
  * The primary bow lies 42 degrees from the point opposite the sun, red outside; the fainter secondary at 51 degrees
  * with its colours reversed; the sky is a little brighter inside the primary and darker between the two (Alexander's
@@ -65,11 +64,7 @@ public final class BowPass {
         if (!scene.usable() || !PROGRAM.ready()) {
             return;
         }
-        // A bow needs its light to reach the drops: under a closed deck there is none. A forced bow ignores that.
         boolean byMoon = moonbow > rainbow;
-        float cover = CloudPass.drawing() ? CloudPass.sunCover() : 0f;
-        boolean forced = SkyEvents.forced(byMoon ? SkyEvents.Effect.MOONBOW : SkyEvents.Effect.RAINBOW) == SkyEvents.ON;
-        float lit = forced ? 1f : 1f - 0.85f * cover;
         float sign = byMoon ? 1f : -1f;
         FrameUniforms.update(AtmosClient.frame());
         GlStateSnapshot saved = GlStateSnapshot.save();
@@ -84,8 +79,8 @@ public final class BowPass {
             GL20C.glUniformMatrix4fv(PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // The bow's axis points away from its light: from the sun by day, from the moon (opposite the sun) by night.
             GL20C.glUniform4f(PROGRAM.u(2), SunSource.dirX() * sign, SunSource.dirY() * sign, SunSource.dirZ() * sign,
-                    (byMoon ? moonbow * 0.4f : rainbow) * lit);
-            GL20C.glUniform4f(PROGRAM.u(3), byMoon ? 0.25f : 1f, fogbow * (1f - 0.85f * cover), 0f, 0f);
+                    byMoon ? moonbow * 0.4f : rainbow);
+            GL20C.glUniform4f(PROGRAM.u(3), byMoon ? 0.25f : 1f, fogbow, 0f, 0f);
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
             GL11C.glDepthMask(false);
             GL11C.glEnable(GL11C.GL_BLEND);

@@ -8,7 +8,6 @@ import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -228,11 +227,11 @@ public final class AirFog {
         if (AtmospheraConfig.weatherFog.get()) {
             // Rain and thunder grey the fog (towards its own brightness).
             float partial = (float) event.getPartialTick();
-            float grey = 0.5f * CloudWeather.wetness(level.getRainLevel(partial), level.getThunderLevel(partial))
-                    + 0.2f * level.getThunderLevel(partial);
+            float wetNow = Wetness.now(level, partial);
+            float grey = 0.5f * wetNow + 0.2f * level.getThunderLevel(partial);
             float l = 0.3f * red + 0.59f * green + 0.11f * blue;
             // 0.12.0: in a sandstorm the fog turns the storm profile's sand colour instead of grey.
-            float sand = sandstorm(CloudWeather.wetness(level.getRainLevel(partial), level.getThunderLevel(partial)));
+            float sand = sandstorm(wetNow);
             float bright = brightness(event);
             red += (l - red) * grey * (1f - sand);
             green += (l - green) * grey * (1f - sand);
@@ -265,7 +264,7 @@ public final class AirFog {
         float partial = (float) event.getPartialTick();
         float scale = 1f + (distance - 1f) * AtmospheraConfig.biomeFog.get().floatValue();
         if (AtmospheraConfig.weatherFog.get()) {
-            float wetNow = CloudWeather.wetness(level.getRainLevel(partial), level.getThunderLevel(partial));
+            float wetNow = Wetness.now(level, partial);
             scale *= 1f - 0.35f * wetNow - 0.2f * level.getThunderLevel(partial);
             // 0.12.0: a sandstorm closes the fog in to the storm profile's distance.
             scale *= 1f + (stormFog - 1f) * sandstorm(wetNow);

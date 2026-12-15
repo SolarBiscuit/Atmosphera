@@ -17,8 +17,7 @@ import com.solarbiscuit.atmosphera.lib.world.SkySource;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudNoise;
+import com.solarbiscuit.atmosphera.atmosphera.air.Wetness;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -44,7 +43,7 @@ import java.nio.ByteBuffer;
  * colour, so terrain fog (and Atmospherics' biome fog) meets the sky without a seam.
  * <p>
  * The drawn sky's colour above the camera goes to the lib's {@link SkySource} from {@link SkyModel} (a Java twin of the
- * model, no GPU readback), so Torrente's reflections, Lumis and Atmosphera's own clouds follow it.
+ * model, no GPU readback), so Torrente's reflections and Lumis follow it.
  */
 public final class SkyPass {
     /**
@@ -53,7 +52,7 @@ public final class SkyPass {
      * 32 / 14 so a saved look is kept.
      */
     static final float EXPOSURE = 14f;
-    /** The exposure before 0.12.1 (the one-time conversion's ratio and the clouds' light gain refer to it). */
+    /** The exposure before 0.12.1 (the one-time conversion's ratio refers to it). */
     public static final float OLD_EXPOSURE = 32f;
     private static final int TRANS_W = 256, TRANS_H = 64, MS_SIZE = 32, VIEW_W = 192, VIEW_H = 108;
     private static final ResourceLocation PACK_SUN = new ResourceLocation("textures/environment/sun.png");
@@ -138,7 +137,7 @@ public final class SkyPass {
                         Atmosphera.LOGGER.info("[Atmosphera] sky off: its textures were freed");
                     }
                 });
-        // 0.7.0: rainbows are drawn over the clouds, in a pass of their own at the cloud stage.
+        // 0.7.0: rainbows are drawn over the far terrain, in a pass of their own at the cloud stage.
         BowPass.register(feature);
         SkySource.register(feature, new SkySource.Provider() {
             @Override
@@ -160,8 +159,8 @@ public final class SkyPass {
 
             @Override
             public boolean sunColor(float altitude, float[] rgb) {
-                // 0.12.0: the sunlight colour at a height (blocks, mapped like the sky's camera height), for the clouds
-                // and Lumis: one sunset colour for the sky, the clouds and the light on the ground.
+                // 0.12.0: the sunlight color at a height (blocks, mapped like the sky's camera height), for Lumis: one
+                // sunset color for the sky and the light on the ground.
                 double km = SkyModel.TABLE_HEIGHT + Math.max(0.0, altitude - 63.0) / 1000.0;
                 return SkyModel.sunlight(km, SunSource.dirY(), rgb);
             }
@@ -201,7 +200,7 @@ public final class SkyPass {
 
     /**
      * The nebulae's light (0.9.0; 0.10.0: all of them): each one's mean colour in linear values scaled to luminance 1,
-     * times how strongly it shows (its brightness option, how high it stands, the night, the cloud, and its size:
+     * times how strongly it shows (its brightness option, how high it stands, the night, the rain, and its size:
      * about 1 for a nebula of 17 degrees, up to 1.6 for the largest), summed. Lumis weighs it against the moon.
      */
     static boolean nebulaLight(float[] rgb) {
@@ -216,7 +215,7 @@ public final class SkyPass {
                 continue;
             }
             float size = Math.max(0.5f, Math.min(1.6f, SkyEvents.NEB[8 * k + 7] / 0.3f));
-            float w = SkyEvents.NEB[8 * k + 6] * NebulaImages.fade(k) * night * NEB_VIS[k] * (1f - 0.85f * rain) * size;
+            float w = SkyEvents.NEB[8 * k + 6] * NebulaImages.fade(k) * night * NEB_VIS[k] * Math.max(0f, 1f - 2.5f * rain) * size;
             if (w <= 0.001f) {
                 continue;
             }
@@ -331,14 +330,6 @@ public final class SkyPass {
         return EXPOSURE * adapt * AtmospheraConfig.skyBrightness.get().floatValue();
     }
 
-    /**
-     * 0.12.1: the daytime exposure against the old fixed one (sky brightness included), so the clouds' sunlight follows
-     * the sky's brightness (lowering only the sky left the sunlit clouds as bright as before, whiter against it).
-     */
-    public static float exposureRatio() {
-        return EXPOSURE * AtmospheraConfig.skyBrightness.get().floatValue() / OLD_EXPOSURE;
-    }
-
     /** Whether the sky is drawn here (the overworld's kind of sky, not hidden by thick fog or blindness). */
     private static boolean wanted(Minecraft mc, ClientLevel level) {
         if (level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL) {
@@ -356,7 +347,7 @@ public final class SkyPass {
     private static void render(PostPasses.Context ctx) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
-        if (level == null || compileFailed || !CloudNoise.ready() || !wanted(mc, level)) {
+        if (level == null || compileFailed || !SkyNoise.ready() || !wanted(mc, level)) {
             return;
         }
         RenderTargets.Scene scene = RenderTargets.scene();
@@ -369,7 +360,7 @@ public final class SkyPass {
         float partial = ctx.partialTick();
         thunder = level.getThunderLevel(partial);
         // 0.6.4: the weather's weight, not the raw rain level (steady rain no longer dims the sky like a downpour).
-        rain = CloudWeather.wetness(level.getRainLevel(partial), thunder);
+        rain = Wetness.now(level, partial);
         // 0.7.0: the sky's occasional sights. During a lunar eclipse the moon is drawn full and its light sinks.
         SkyEvents.ensure(level, partial);
         boolean eclipse = SkyEvents.eclipseNow();
@@ -409,7 +400,7 @@ public final class SkyPass {
             boolean pack = AtmospheraConfig.packSunMoon.get();
             bind(13, transmittance);
             bind(14, skyView);
-            bind(15, CloudNoise.layers());
+            bind(15, SkyNoise.texture());
             bind(11, pack ? mc.getTextureManager().getTexture(PACK_SUN).getId() : 0);
             bind(10, pack ? mc.getTextureManager().getTexture(PACK_MOON).getId() : 0);
             // 0.9.0: the night's nebula images (decoded and uploaded over a few frames; 0 until ready); 0.10.0: up to
@@ -475,19 +466,19 @@ public final class SkyPass {
                 GL20C.glUniform1i(u[2], 15);
                 GL20C.glUniform1i(u[3], 11);
                 GL20C.glUniform1i(u[4], 10);
-                GL20C.glUniform1i(u[22], 6);
-                GL20C.glUniform1i(u[23], 7);
-                GL20C.glUniform1i(u[24], 8);
-                GL20C.glUniform1i(u[29], 9);
-                GL20C.glUniform1i(u[31], 5);
+                GL20C.glUniform1i(u[21], 6);
+                GL20C.glUniform1i(u[22], 7);
+                GL20C.glUniform1i(u[23], 8);
+                GL20C.glUniform1i(u[28], 9);
+                GL20C.glUniform1i(u[30], 5);
             }
-            GL20C.glUniform4f(u[30], pack ? 0f : MoonMap.width(), MoonMap.fade(), 0f, 0f);
-            GL20C.glUniform4fv(u[32], PHOTO_U);
-            GL20C.glUniform4fv(u[25], NEB_U);
-            GL20C.glUniform4f(u[26], turnCos, turnSin, shown, 0f);
-            GL20C.glUniform4f(u[27], pack ? packDisc() : 1f, 0f, 0f, 0f);
+            GL20C.glUniform4f(u[29], pack ? 0f : MoonMap.width(), MoonMap.fade(), 0f, 0f);
+            GL20C.glUniform4fv(u[31], PHOTO_U);
+            GL20C.glUniform4fv(u[24], NEB_U);
+            GL20C.glUniform4f(u[25], turnCos, turnSin, shown, 0f);
+            GL20C.glUniform4f(u[26], pack ? packDisc() : 1f, 0f, 0f, 0f);
             // 0.10.0: the stars' twinkle on the smoothed world clock (wrapped every 6 hours).
-            GL20C.glUniform4f(u[28], (float) (com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) % 21600.0),
+            GL20C.glUniform4f(u[27], (float) (com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) % 21600.0),
                     AtmospheraConfig.twinkle.get().floatValue(), AtmospheraConfig.twinkleSpeed.get().floatValue(), 0f);
             GL20C.glUniformMatrix4fv(u[5], false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             float sx = SunSource.dirX();
@@ -507,10 +498,8 @@ public final class SkyPass {
             float rotation = level.getSunAngle(partial);
             GL20C.glUniform4f(u[10], AtmospheraConfig.stars.get().floatValue(), AtmospheraConfig.milkyWay.get().floatValue(),
                     (float) Math.cos(rotation), (float) Math.sin(rotation));
-            float deckTop = com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass.deckTop();
-            float above = Float.isNaN(deckTop) ? 0f : smoothstep(deckTop, deckTop + 150f, (float) ctx.camera().y);
             GL20C.glUniform4f(u[14], AtmospheraConfig.airglow.get().floatValue(), AtmospheraConfig.starAmount.get().floatValue(),
-                    above, 0f);
+                    0f, 0f);
             GL20C.glUniform4f(u[11], AtmospheraConfig.skySaturation.get().floatValue(),
                     (float) Math.toRadians(AtmospheraConfig.horizonBlend.get()), rain, thunder);
             float[] fog = RenderSystem.getShaderFogColor();
@@ -525,29 +514,26 @@ public final class SkyPass {
             GL20C.glUniform4f(u[15], 0f, 0f, events ? 1f : 0f, 0f);
             // The eclipse is part of the moon (u_Fx[4]), so the block goes up whenever anything in it is set.
             if (events || eclipse) {
-                GL20C.glUniform4fv(u[17], SkyEvents.FX);
-                GL20C.glUniform4fv(u[18], SkyEvents.DOGS);
-                GL20C.glUniform4fv(u[19], SkyEvents.PILLAR);
-                GL20C.glUniform4fv(u[20], SkyEvents.PILLAR_COL);
-                GL20C.glUniform4fv(u[21], SkyEvents.METEOR);
+                GL20C.glUniform4fv(u[16], SkyEvents.FX);
+                GL20C.glUniform4fv(u[17], SkyEvents.DOGS);
+                GL20C.glUniform4fv(u[18], SkyEvents.PILLAR);
+                GL20C.glUniform4fv(u[19], SkyEvents.PILLAR_COL);
+                GL20C.glUniform4fv(u[20], SkyEvents.METEOR);
                 eventsUploaded = true;
             } else if (eventsUploaded) {
                 // Once, when the last one has faded: clear the block (the moon reads the eclipse row every frame).
-                GL20C.glUniform4fv(u[17], stack.callocFloat(32));
+                GL20C.glUniform4fv(u[16], stack.callocFloat(32));
                 eventsUploaded = false;
             }
             GpuTimers.begin("atmosphera_sky_draw");
             GlslPrograms.drawFullscreen();
             GpuTimers.end("atmosphera_sky_draw");
 
-            // 0.4.0 "Mirror": the sky-view map (sky and clouds) for water reflections, 8 of 64 rows a frame.
+            // 0.4.0 "Mirror": the sky-view map for water reflections, 8 of 64 rows a frame.
             boolean fresh = skyMap == 0;
             if (com.solarbiscuit.atmosphera.lib.world.SkyView.wanted() && (!fresh || createSkyMap())) {
                 GpuTimers.begin("atmosphera_skyview");
-                int clouds = com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass.cloudMap();
-                bind(12, clouds);
-                GL20C.glUniform1i(u[16], 12);
-                GL20C.glUniform4f(u[15], 1f, clouds != 0 ? 1f : 0f, 0f, 0f);
+                GL20C.glUniform4f(u[15], 1f, 0f, 0f, 0f);
                 GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
                 GL11C.glViewport(0, 0, MAP_W, MAP_H);
                 if (!fresh) {
@@ -672,7 +658,7 @@ public final class SkyPass {
         viewU = com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(skyViewProgram, "u_Transmittance", "u_MultiScatter", "u_SkyCam");
         skyU = com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(skyProgram, "u_Transmittance", "u_SkyView", "u_Noise", "u_PackSun", "u_PackMoon", "u_InvViewProj",
                 "u_SkyCam", "u_Sun", "u_Moon", "u_MoonPhase", "u_Stars", "u_Look", "u_Fog", "u_Time", "u_Look2",
-                "u_Map", "u_CloudMap", "u_Fx", "u_Dog", "u_Pillar", "u_PillarCol", "u_Meteor", "u_Nebula0", "u_Nebula1", "u_Nebula2", "u_Neb", "u_NebFrame", "u_PackDisc", "u_Twinkle",
+                "u_Map", "u_Fx", "u_Dog", "u_Pillar", "u_PillarCol", "u_Meteor", "u_Nebula0", "u_Nebula1", "u_Nebula2", "u_Neb", "u_NebFrame", "u_PackDisc", "u_Twinkle",
                 "u_MoonMap", "u_MoonInfo", "u_Photo", "u_PhotoV");
         eventsUploaded = false;
         transmittance = lut("Atmosphera sky transmittance", TRANS_W, TRANS_H, false);
@@ -702,6 +688,7 @@ public final class SkyPass {
         NebulaImages.release();
         MoonMap.release();
         NightSky.release();
+        SkyNoise.release();
         if (fbo != 0) {
             GpuResources.deleteFramebuffer(fbo);
             fbo = 0;

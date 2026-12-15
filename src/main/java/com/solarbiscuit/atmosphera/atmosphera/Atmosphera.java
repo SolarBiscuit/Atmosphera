@@ -1,7 +1,5 @@
 package com.solarbiscuit.atmosphera.atmosphera;
 
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudStyle;
 import com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
@@ -13,10 +11,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Atmosphera: the sky and clouds for the Atmosphera suite. Everything goes through the AtmospheraLib API: the config and
- * options page, a cloud feature drawn as a post pass at the lib's cloud stage, a sky feature at its sky stage (0.3.0),
- * and the lib's cloud cover and sky services, through which Lumis and other mods learn where the clouds are and what
- * the sky looks like. Client-only; on a dedicated server it does nothing.
+ * Atmosphera: the sky and air for the Atmosphera suite. Everything goes through the AtmospheraLib API: the config and
+ * options page, a sky feature drawn as a post pass at the lib's sky stage, fog and distant haze, and the lib's sky
+ * service, through which Lumis and other mods learn what the sky looks like. Clouds are the game's own since 0.18.0.
+ * Client-only; on a dedicated server it does nothing.
  * <p>
  * Copyright (C) 2026 SolarBiscuit. All Rights Reserved (see LICENSE).
  */
@@ -34,13 +32,10 @@ public final class Atmosphera {
         convertStarAmount();
         convertSkyBrightness();
         renameLodDepth();
-        convertCloudQuality();
         AtmospheraConfig.register();
-        CloudPass.register();
         SkyPass.register();
         // 0.14.1: the left world is let go at once (lib 0.10.3 hook).
         com.solarbiscuit.atmosphera.lib.client.AtmosClient.onLeaveLevel(() -> {
-            com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather.forgetLevel();
             com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.forgetLevel();
             com.solarbiscuit.atmosphera.atmosphera.air.AirFog.forgetLevel();
         });
@@ -51,35 +46,17 @@ public final class Atmosphera {
                 (net.minecraftforge.client.event.RegisterClientCommandsEvent e) -> AtmospheraCommand.register(e.getDispatcher()));
         // 0.6.0: /atmosphera reload shaders (and the reload key) rebuilds Atmosphera's programs and tables too.
         com.solarbiscuit.atmosphera.lib.options.AtmosReload.register(MOD_ID, () -> {
-            CloudPass.release();
             SkyPass.release();
             com.solarbiscuit.atmosphera.atmosphera.air.HazePass.release();
             com.solarbiscuit.atmosphera.atmosphera.sky.BowPass.release();
             com.solarbiscuit.atmosphera.atmosphera.sky.MoonOverlay.release();
         });
         modBus.addListener((RegisterClientReloadListenersEvent e) -> {
-            e.registerReloadListener(new CloudStyle.Loader());
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.air.AirData.Loader());
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.NebulaImages.Loader());
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Loader());
             e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Loader());
         });
-    }
-
-    /**
-     * 0.17.0 "Billow": the cloud quality tiers moved up; LOW is the old HIGH and MEDIUM and HIGH are new, costlier tiers.
-     * A file written before 0.17.0 (no {@code quality_scale} key) gets LOW whatever it had, so nobody pays for the new
-     * tiers without choosing them; the old LOW and MEDIUM no longer exist. Runs once, before Forge reads the file.
-     */
-    private static void convertCloudQuality() {
-        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change change =
-                com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "quality_scale", "clouds",
-                        java.util.regex.Pattern.compile("(?m)^(\\s*quality\\s*=\\s*\")([A-Za-z]+)"),
-                        value -> "LOW".equals(value) ? null : "LOW", LOGGER, "cloud quality");
-        if (change != null) {
-            LOGGER.info("[Atmosphera] Atmosphera 0.17.0 moved the cloud quality tiers up: {} is now {} (the old HIGH; "
-                    + "MEDIUM and HIGH are new, costlier tiers).", change.before(), change.after());
-        }
     }
 
     /**
@@ -100,7 +77,7 @@ public final class Atmosphera {
 
     /**
      * 0.12.1: the sky's exposure at 100% is 14 (was 32). A file written before 0.12.1 (no {@code brightness_scale}
-     * key) keeps its look: a changed sky brightness v (in the [sky] section only; the clouds' own "brightness" is in
+     * key) keeps its look: a changed sky brightness v (in the [sky] section only; the old cloud "brightness" is in
      * [view]) becomes v * 32 / 14 (at most 400%). The default 100% stays 100%, the new, darker default.
      */
     private static void convertSkyBrightness() {

@@ -4,16 +4,22 @@
 
 # Atmosphera
 
-Clouds, sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) suite on Minecraft Forge 1.20.1:
-weather-driven, volumetric clouds that look like a shaderpack's, at about the cost of vanilla's, **without a
-shaderpack**. Later releases add the rest of the sky (see the roadmap).
+Sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) suite on Minecraft Forge 1.20.1: a
+physically based sky with sunsets, stars, night photos, nebulae, auroras, halos and rainbows, biome fog and distant
+haze, **without a shaderpack**.
 
-**Current version: 0.17.14** (needs AtmospheraLib 0.16.0 or newer).
+**Current version: 0.18.1** (needs AtmospheraLib 0.17.1 or newer). Since 0.18.1 the jar is 19 MB: the pictures are
+sized for a 4K screen (night photos up to 4096 pixels, the purple ones full size, nebulae and the moon map 2048).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
-> their own clouds) and under Fabulous graphics.
+> their own sky) and under Fabulous graphics.
 
-## What it does (0.1.0)
+## Clouds removed (0.18.0)
+Atmosphera draws no clouds since 0.18.0: vanilla's clouds are back, or those of any cloud mod you have. Its own
+volumetric clouds (0.1.0 to 0.17.20, below for the record) are kept in `LegacyCode/Atmosphera/0.17.20-clouds/` in the
+Atmosphera repository. Rain now hides the sun, the stars, the moon and the nebulae, as the cloud deck did.
+
+## What it did (0.1.0, removed in 0.18.0)
 - **Three cloud decks.** A volumetric low deck of fair-weather cumulus; thin altocumulus above it; high, wispy cirrus
   that the faster wind aloft drags sideways.
 - **Weather.** Rain turns the sky into a low grey sheet, thunder builds towering storm clouds, dry biomes have fewer
@@ -27,7 +33,7 @@ shaderpack**. Later releases add the rest of the sky (see the roadmap).
   (`assets/atmosphera/styles/atmosphera.json`). MEDIUM and HIGH draw the same clouds as LOW, sharper (see "Cost").
   The SOFT and BLOCKY styles were removed in 0.17.1.
 
-## Added in 0.17.5 to 0.17.13
+## Added in 0.17.5 to 0.17.13 (clouds removed in 0.18.0)
 - **A new cloud look.** Rounder billows, more variety from cloud to cloud, and more depth in the light.
 - **Far cheaper MEDIUM and HIGH.** They draw one pixel in four each frame and rebuild the rest from the frames before
   ("Quarter march" in Advanced; off draws every pixel every frame).
@@ -36,7 +42,7 @@ shaderpack**. Later releases add the rest of the sky (see the roadmap).
 - **Cirrocumulus.** A real mackerel sky: packed cloudlets of mixed sizes in broken ripples, lit on the sun side.
 - **Fixed:** patches of high cloud no longer jump as you travel or as they drift.
 
-## Added in 0.17.2 to 0.17.4
+## Added in 0.17.2 to 0.17.4 (clouds removed in 0.18.0; the halo and night photo stay)
 - **Steady clouds under the weather field.** With Stratos, clouds no longer swell and shrink back every few seconds
   (the cloud streets' rows slid with every small turn of the wind, and the towers' lean followed every gust). Clouds
   grow for about 10 minutes and fade for 10, and change shape only a little as they do.
@@ -48,7 +54,7 @@ shaderpack**. Later releases add the rest of the sky (see the roadmap).
 
 ## Added in 0.4.0 to 0.6.0
 Released together as 0.6.0; 0.6.1 fixes an AMD driver crash and 0.6.2-0.6.3 have the audit fixes. Every feature has its own
-switch and is on by default.
+switch and is on by default. Since 0.18.0 the mirror shows the sky alone, and the storm features are gone with the clouds.
 - **Mirror:** clouds and the sky in water. Atmosphera keeps a small map of the whole sky (128x64) and Torrente's water
   reflects it (sunsets, twilight, clouds).
 - **Storm:**
@@ -84,7 +90,7 @@ switch and is on by default.
 
 ## Golden hour (0.12.0)
 - **Moon:** NASA's Lunar Reconnaissance Orbiter map of the near side on a sphere, with Lommel-Seeliger shading and
-  earthshine. The option "Moon detail" sets the map size (HIGH 4096, MEDIUM 2048, LOW 1024).
+  earthshine. The option "Moon detail" sets the map size (LOW 1024; HIGH and MEDIUM 2048, the map's size since 0.18.1).
 - **Sunrise and sunset:** cloud light comes from the sky model's transmittance at each deck's height, and clouds no
   longer burn white towards the sun.
 - **Aurora Australis:** a very rare band of pink, red and violet light over the southern horizon in icy biomes on dark,
@@ -92,9 +98,9 @@ switch and is on by default.
 - **With Stratos 0.4.0:** sandstorm air in deserts and badlands, and clouds by kind of rain.
 - The resource pack's sun and moon are on by default for new settings.
 
-## Cost
-One post pass at a fraction of the screen's resolution, smoothed over frames. Every tier draws the same clouds;
-the higher tiers are sharper.
+## Cost of the old clouds (removed in 0.18.0)
+One post pass at a fraction of the screen's resolution, smoothed over frames. Every tier drew the same clouds;
+the higher tiers were sharper. On an NVIDIA RTX 2080 Ti at 1280x720, LOW took 0.29-0.40 ms (2026-12-14).
 
 | Quality | Resolution | March steps | Cloud GPU time, 0.17.5 | Cloud GPU time, 0.17.12 |
 |---|---|---|---|---|
@@ -108,16 +114,16 @@ drawing has not changed since, apart from the cirrocumulus. The cloud time inclu
 composite.
 
 ## Install
-1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.14.0 or newer.
+1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.17.0 or newer.
 2. Put the Atmosphera jar in `mods/`.
-3. Options are on the "Atmosphera (clouds)" page in Video Settings (with Xenon or Embeddium), and in
+3. Options are on the "Atmosphera" page in Video Settings (with Xenon or Embeddium), and in
    `config/Atmosphera/atmosphera-client.toml`.
    Settings are grouped in dropdowns (closed by default, and remembered). Without Xenon or Embeddium, the library's own settings screen (the "Atmosphera..." button in Video Settings, or Config in the Mods list) shows the same groups.
 
 ## Roadmap
 | Release | Theme |
 |---|---|
-| 0.1.0 "Deck" | Clouds |
+| 0.1.0 "Deck" | Clouds (removed in 0.18.0) |
 | 0.2.0 "Shade" | Cloud shadows on the ground and light beams through cloud breaks (with Lumis) (built) |
 | 0.3.0 "Firmament" | Atmosphera's own sky: scattering, sun and moon, stars, twilight (built) |
 | 0.4.0 "Mirror" | Clouds in Torrente's water reflections (built) |
@@ -125,6 +131,7 @@ composite.
 | 0.6.0 "Air" | Biome fog and haze (built; 0.4.0 to 0.6.0 released together as 0.6.x, last 0.6.3) |
 | 0.7.0 "Optics" | Halos, sun dogs, rainbows, the green flash |
 | 0.8.0 "Night" | Aurora, Aurora Australis (0.12.0), noctilucent clouds, meteors |
+| 0.18.0 "Open sky" | Custom clouds removed (built) |
 
 Details: `docs/roadmaps/ATMOSPHERA-MOD-ROADMAP.md` and `docs/Atmosphera/ATMOSPHERA-MOD-DESIGN.md` in the Atmosphera repository.
 

@@ -11,7 +11,6 @@ import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import com.solarbiscuit.atmosphera.atmosphera.air.AirFog;
-import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudWeather;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
@@ -23,7 +22,7 @@ import net.minecraft.world.phys.Vec3;
  * <p>
  * Every effect has a switch and, where it is a matter of luck, a chance. The luck is a hash of the in-game day, the
  * dimension and the effect, so every player on a server sees the same halo, the same nebula and the same blood moon;
- * nothing is sent over the network. Conditions (the sun's height, cirrus, cold biomes, clear weather) come on top.
+ * nothing is sent over the network. Conditions (the sun's height, cold biomes, clear weather) come on top.
  * {@code /atmosphera skyeffect} can force an effect on or off for this client; forcing skips the luck and the biome and
  * weather conditions, but not what the effect needs to be drawn at all (a blood moon still needs the night).
  * <p>
@@ -47,8 +46,7 @@ public final class SkyEvents {
         ZODIACAL_LIGHT("zodiacal_light"),
         METEOR_SHOWER("meteor_shower"),
         NEBULA("nebula"),
-        BLOOD_MOON("blood_moon"),
-        MAMMATUS("mammatus");
+        BLOOD_MOON("blood_moon");
 
         public final String id;
 
@@ -261,17 +259,11 @@ public final class SkyEvents {
             case AURORA, AURORA_AUSTRALIS, ZODIACAL_LIGHT, METEOR_SHOWER, NEBULA -> night ? null : "a dark night";
             case NOCTILUCENT -> sunY < -0.07f && sunY > -0.29f ? null : "deep twilight (the sun 6 to 16 degrees down)";
             case BLOOD_MOON -> sunY < -0.1f ? null : "the night";
-            case MAMMATUS -> null;
         };
     }
 
     // ------------------------------------------------------------------------------------------------------------
     // What other parts of Atmosphera read
-
-    /** Mammatus for the cloud march: {@link #ON}, {@link #OFF}, or {@link #AUTO} (the storm decides). */
-    public static int mammatusMode() {
-        return forced[Effect.MAMMATUS.ordinal()];
-    }
 
     /** The moon's light during an eclipse, 0.12 (totality) to 1. */
     public static float moonLightScale() {
@@ -355,8 +347,6 @@ public final class SkyEvents {
         rainLevel = level.getRainLevel(partial);
         float clear = 1f - smoothstep(0.05f, 0.4f, rainLevel);
         float dark = smoothstep(-0.10f, -0.26f, sunY);
-        boolean clouds = com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass.drawing();
-        float cirrus = clouds ? CloudWeather.cirrusCover() : 0.4f;
 
         long now = System.nanoTime();
         if (now - nextColdSample >= 0L) {
@@ -374,8 +364,9 @@ public final class SkyEvents {
 
         java.util.Arrays.fill(target, 0f);
 
-        // ---- 0.7.0 "Optics": ice crystals in cirrus, around the sun or a bright moon. ----
-        float veil = smoothstep(0.2f, 0.5f, cirrus) * clear;
+        // ---- 0.7.0 "Optics": ice crystals high in the air, around the sun. ----
+        // 0.18.0: no cirrus to ask any more; the strength the sky without clouds had before (0.74 in clear weather).
+        float veil = 0.74f * clear;
         // 0.17.2 (AR-12): round the sun only (it formed round a bright moon too).
         float haloLight = smoothstep(0.05f, 0.2f, sunY);
         set(Effect.HALO, AtmospheraConfig.halo.get(), lucky(Effect.HALO, day, dim, 0, 0.15f * frequency) ? veil : 0f, haloLight);
@@ -477,7 +468,7 @@ public final class SkyEvents {
                 strength[i] = 0f;
             }
             Effect e = ALL[i];
-            if (strength[i] > 0f && e != Effect.RAINBOW && e != Effect.MOONBOW && e != Effect.FOGBOW && e != Effect.MAMMATUS) {
+            if (strength[i] > 0f && e != Effect.RAINBOW && e != Effect.MOONBOW && e != Effect.FOGBOW) {
                 any = true;
             }
         }

@@ -27,7 +27,7 @@ license = "${mod_license}"
   ordering = "NONE"
   side = "CLIENT"
 
-# Post passes, frame uniforms, the cloud cover service, wind, the DH and Voxy bridges. Constructed first so Atmosphera can
+# Post passes, frame uniforms, the sky service, wind, the DH and Voxy bridges. Constructed first so Atmosphera can
 # register.
 [[dependencies.${mod_id}]]
   modId = "atmospheralib"

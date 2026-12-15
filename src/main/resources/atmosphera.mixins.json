@@ -5,8 +5,7 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "atmosphera.refmap.json",
   "client": [
-    "LevelRendererMoonMixin",
-    "OptionsCloudsMixin"
+    "LevelRendererMoonMixin"
   ],
   "injectors": {
     "defaultRequire": 1

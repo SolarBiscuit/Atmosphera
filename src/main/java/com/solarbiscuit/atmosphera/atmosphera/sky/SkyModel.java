@@ -5,7 +5,7 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.lerp;
 /**
  * The Java twin of {@link SkyGlsl}'s atmosphere: the same constants and integrals, run once at start-up into a small
  * table of the sky's light at the zenith and at the horizon by the sun's height. Read each frame for the lib's
- * {@code SkySource} (Torrente's reflections, Lumis) and for the clouds' ambient light, so they match the drawn sky
+ * {@code SkySource} (Torrente's reflections, Lumis), so they match the drawn sky
  * without reading anything back from the GPU. Pure Java; no game classes.
  */
 public final class SkyModel {
@@ -36,7 +36,7 @@ public final class SkyModel {
     }
 
     private static volatile Tables tables;
-    /** Heights (km above the ground) of the sunlight table; the clouds use 2 (low deck) and 8 (high clouds). */
+    /** Heights (km above the ground) of the sunlight table (the lib asks by altitude). */
     static final double[] SUN_HEIGHTS = {0.2, 1.0, 2.0, 4.0, 8.0, 12.0};
     private static double[] ms;
 

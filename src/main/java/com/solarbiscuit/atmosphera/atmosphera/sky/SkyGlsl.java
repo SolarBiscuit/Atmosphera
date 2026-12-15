@@ -261,9 +261,13 @@ final class SkyGlsl {
             uniform vec4 u_Stars;     // x brightness, y Milky Way, z/w cosine/sine of the celestial rotation
             uniform vec4 u_Look;      // x saturation, y horizon blend (radians), z rain, w thunder
             uniform vec4 u_Fog;       // rgb fog colour (the game's, biome tinted), w pixel angle
-            uniform vec4 u_Look2;     // x airglow, y star amount, z 0..1 camera above the cloud deck
-            uniform vec4 u_Map;       // 0.4.0: x 1 = draw the sky-view map (lib SkyView layout), y 1 = a cloud map is bound, z 1 = sky events
-            uniform sampler2D u_CloudMap;
+            uniform vec4 u_Look2;     // x airglow, y star amount
+            uniform vec4 u_Map;       // 0.4.0: x 1 = draw the sky-view map (lib SkyView layout), z 1 = sky events
+            // 0.18.0: what rain leaves of the sun, moon, stars and everything among them. From light rain up (0.4) the sky is
+            // closed, as vanilla's is; a thin drizzle lets a little through. (Atmosphera's own cloud deck hid them until 0.17.20.)
+            float sky_open() {
+                return 1.0 - min(2.5 * u_Look.z, 1.0);
+            }
             uniform vec4 u_Time;      // x seconds, y/z cosines of the sun's/moon's early-out angles, w horizon (radians)
             // 0.7.0-0.9.0: the sky's occasional sights (SkyEvents). u_Map.z is 1 while any of them shows.
             uniform vec4 u_Fx[8];
@@ -400,8 +404,7 @@ final class SkyGlsl {
                 }
                 // 0.14.0: the photo has its own stars; the drawn ones thin inside it.
                 star *= 1.0 - 0.3 * sky_photoMask;
-                // 0.16.7 (AR-3): rain takes half the stars (was 0.85); the clouds hide them where the deck is closed.
-                float visible = night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
+                float visible = night * smoothstep(-0.02, 0.15, dir.y) * sky_open();
                 return (star * u_Stars.x * 0.6 + milky) * visible;
             }
 
@@ -543,7 +546,7 @@ final class SkyGlsl {
                 return mix(vec3(l), c, s);
             }
 
-            // ---- 0.7.0 "Optics": ice crystals in cirrus bend the light of the sun (or a bright moon). ----
+            // ---- 0.7.0 "Optics": ice crystals bend the light of the sun (or a bright moon). ----
             vec3 sky_optics(vec3 dir) {
                 vec3 add = vec3(0.0);
                 vec3 src = u_Fx[5].xyz;
@@ -732,44 +735,37 @@ final class SkyGlsl {
                     vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
                     dir = normalize(far.xyz / far.w);
                 }
-                // 0.6.0: above the cloud deck the ground's fog (dark in storms) does not belong at the horizon; the sky's own
-                // horizon colour takes its place (a uniform branch: only while flying over the clouds).
                 vec3 fogC = u_Fog.rgb;
-                if (u_Look2.z > 0.0) {
-                    vec3 hz = sky_lut(normalize(vec3(dir.x, 0.01, dir.z)));
-                    hz = pow(vec3(1.0) - exp(-hz * u_SkyCam.w), vec3(1.0 / 2.2));
-                    fogC = mix(fogC, sky_saturate(hz, u_Look.x) * 0.9, u_Look2.z);
-                }
                 // 0.10.0: the horizon colour of this azimuth: half the fog colour, half the drawn sky just above the
-                // horizon (the same as Atmosphera's terrain haze and far-cloud haze use), so sky, distant terrain, far clouds
+                // horizon (the same as Atmosphera's terrain haze uses), so sky, distant terrain
                 // and the void below meet in one colour all round, orange towards a setting sun (the single fog colour
                 // left a straight line where terrain met the sky at dawn and dusk).
                 float hzAz = sky_atan2(dir.z, dir.x) - u_SkyCam.z;
                 float hzLat = clamp((0.035 - u_Time.w) / 1.5707963, 0.0, 1.0);
                 vec3 hzLum = textureLod(u_SkyView, vec2(fract(hzAz / 6.2831853), 0.5 + 0.5 * sqrt(hzLat)), 0.0).rgb;
-                vec3 hzC = mix(fogC, pow(vec3(1.0) - exp(-hzLum * u_SkyCam.w), vec3(1.0 / 2.2)), 0.5 * (1.0 - u_Look2.z));
+                vec3 hzC = mix(fogC, pow(vec3(1.0) - exp(-hzLum * u_SkyCam.w), vec3(1.0 / 2.2)), 0.5);
                 if (dir.y <= 0.0) {
                     // Below the horizon the sky carries on in the horizon colour (the user's Atmospherics "sky wall"),
                     // darkening only slowly towards the void, so there is no edge to see under a terrain silhouette.
-                    float voidDark = mix(1.0, 0.75, smoothstep(0.0, -0.43, dir.y) * (1.0 - u_Look2.z));
+                    float voidDark = mix(1.0, 0.75, smoothstep(0.0, -0.43, dir.y));
                     fragColor = vec4(hzC * voidDark, 1.0);
                     return;
                 }
                 vec3 sunT = sky_transmittance(u_SkyCam.x, u_Sun.y);
                 vec3 lum = sky_lut(dir);
-                // Rain and storms: a greyer, darker sky (the clouds do most of it).
+                // Rain and storms: a greyer, darker sky.
                 float rain = u_Look.z;
                 lum = sky_saturate(lum, 1.0 - 0.6 * rain) * (1.0 - 0.35 * rain - 0.2 * u_Look.w);
                 // Linear light to the screen: exposure (raised in twilight, as eyes adapt), a soft shoulder, display
                 // gamma. Everything after this is in the game's display values (like the fog colour).
                 vec3 col = pow(vec3(1.0) - exp(-lum * u_SkyCam.w), vec3(1.0 / 2.2));
                 if (!mapMode) {
-                    col = max(col, sky_sun(dir, sunT) * (1.0 - 0.8 * rain));
+                    col = max(col, sky_sun(dir, sunT) * sky_open());
                 }
                 // 0.7.0: the occasional sights, all behind one uniform branch (nothing runs on an ordinary sky).
                 bool fx = !mapMode && u_Map.z > 0.5;
                 if (fx) {
-                    col += sky_optics(dir) * (1.0 - 0.7 * rain);
+                    col += sky_optics(dir) * sky_open();
                 }
                 // Night: the model's sky goes black; a dim moonlit blue, airglow and the stars take over.
                 float night = 1.0 - smoothstep(-0.18, 0.02, u_Sun.y);
@@ -786,7 +782,7 @@ final class SkyGlsl {
                     // 0.17.2 (AR-13): the photo stands still in the sky (world frame); the stars keep turning over it.
                     vec4 photo = sky_photo(dir, mapMode ? 0.05 : u_Fog.w);
                     // Low on the horizon it fades into the haze; a bright moon washes it out a little.
-                    photo.a *= smoothstep(-0.02, 0.2, dir.y) * (1.0 - 0.5 * u_Look.z);
+                    photo.a *= smoothstep(-0.02, 0.2, dir.y) * sky_open();
                     // 0.17.20: nothing far away shows through the moon (the map has no moon in it).
                     float open = mapMode ? 1.0 : 1.0 - sky_moonCover(dir);
                     photo.a *= open;
@@ -807,7 +803,7 @@ final class SkyGlsl {
                         if (u_NebFrame.z > 2.5) {
                             nebLight += sky_nebula(nc, 2, u_Nebula2, pix) + sky_nebulaGlow(nc, 2);
                         }
-                        nebLight *= open * night * smoothstep(-0.02, 0.15, dir.y) * (1.0 - 0.5 * u_Look.z);
+                        nebLight *= open * night * smoothstep(-0.02, 0.15, dir.y) * sky_open();
                     }
                     if (!mapMode) {
                         // The image has its own stars: the sky's stars thin out where the nebula is bright.
@@ -818,23 +814,15 @@ final class SkyGlsl {
                     col += nebLight * (1.0 - clamp(col, 0.0, 1.0));
                 }
                 if (fx) {
-                    col += sky_nightfx(dir) * (1.0 - 0.85 * rain);
+                    col += sky_nightfx(dir) * sky_open();
                 }
                 // By day the moon is pale (the sky's light lies over it).
                 if (!mapMode) {
-                    // 0.16.7 (AR-3): rain takes 0.45 of the moon (was 0.7), as the stars, so it shows in gaps of the deck.
-                    col += sky_moon(dir, night) * (1.0 - 0.45 * rain) * mix(0.3, 1.0, night);
+                    col += sky_moon(dir, night) * sky_open() * mix(0.3, 1.0, night);
                 }
                 col = sky_saturate(col, u_Look.x);
-                if (mapMode && u_Map.y > 0.5) {
-                    // Clouds in the map (Atmosphera's cloud map, the same layout): sky * T + light, with the clouds'
-                    // composite shoulder.
-                    vec4 cm = textureLod(u_CloudMap, v_Uv, 0.0);
-                    vec3 over = max(cm.rgb - 0.8, 0.0);
-                    col = col * cm.a + min(cm.rgb, vec3(0.8)) + 0.2 * (1.0 - exp(-over / 0.2));
-                }
-                // The horizon fades into the horizon colour (0.10.0: per azimuth, see hzC), so distant terrain and
-                // clouds meet the sky without a seam. A smooth curve over the horizon blend angle.
+                // The horizon fades into the horizon colour (0.10.0: per azimuth, see hzC), so distant terrain
+                // meets the sky without a seam. A smooth curve over the horizon blend angle.
                 float elev = dir.y;
                 float blend = 1.0 - smoothstep(0.0, max(u_Look.y, 1e-3), elev);
                 col = mix(col, hzC, blend * blend * (3.0 - 2.0 * blend));
