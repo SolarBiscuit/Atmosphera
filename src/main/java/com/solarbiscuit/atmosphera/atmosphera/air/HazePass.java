@@ -75,7 +75,7 @@ public final class HazePass {
         return level != null && !PROGRAM.failed() && AtmospheraConfig.haze.get().floatValue() > 0f
                 && !Minecraft.useShaderTransparency()
                 && level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL
-                && mc.gameRenderer.getMainCamera().getFluidInCamera() == FogType.NONE;
+                && com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() == FogType.NONE;
     }
 
     /**

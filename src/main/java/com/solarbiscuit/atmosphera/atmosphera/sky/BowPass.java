@@ -50,7 +50,7 @@ public final class BowPass {
         ClientLevel level = mc.level;
         if (level == null || PROGRAM.failed() || Minecraft.useShaderTransparency()
                 || level.effects().skyType() != DimensionSpecialEffects.SkyType.NORMAL
-                || mc.gameRenderer.getMainCamera().getFluidInCamera() != FogType.NONE) {
+                || com.solarbiscuit.atmosphera.lib.client.CameraFluid.get() != FogType.NONE) {
             return;
         }
         SkyEvents.ensure(level, ctx.partialTick());

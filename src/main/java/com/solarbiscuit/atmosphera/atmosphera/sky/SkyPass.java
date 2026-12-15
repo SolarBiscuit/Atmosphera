@@ -336,7 +336,7 @@ public final class SkyPass {
             return false;
         }
         Camera camera = mc.gameRenderer.getMainCamera();
-        FogType fog = camera.getFluidInCamera();
+        FogType fog = com.solarbiscuit.atmosphera.lib.client.CameraFluid.get(camera);
         if (fog == FogType.LAVA || fog == FogType.POWDER_SNOW) {
             return false;
         }

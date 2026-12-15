@@ -107,7 +107,7 @@ public final class AirFog {
     private static boolean applies(Camera camera, ClientLevel level) {
         return feature != null && feature.isActive() && level != null
                 && level.effects().skyType() == DimensionSpecialEffects.SkyType.NORMAL
-                && camera.getFluidInCamera() == FogType.NONE;
+                && com.solarbiscuit.atmosphera.lib.client.CameraFluid.get(camera) == FogType.NONE;
     }
 
     /** 0.16.8: drops the left world's biome holder (lib leave-level hook). */
