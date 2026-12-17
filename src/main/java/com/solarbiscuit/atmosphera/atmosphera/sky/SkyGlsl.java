@@ -261,7 +261,7 @@ final class SkyGlsl {
             uniform vec4 u_Stars;     // x brightness, y Milky Way, z/w cosine/sine of the celestial rotation
             uniform vec4 u_Look;      // x saturation, y horizon blend (radians), z rain, w thunder
             uniform vec4 u_Fog;       // rgb fog colour (the game's, biome tinted), w pixel angle
-            uniform vec4 u_Look2;     // x airglow, y star amount
+            uniform vec4 u_Look2;     // x airglow, y star amount, z 1 = golden sun (0.18.3 VU-1 test switch)
             uniform vec4 u_Map;       // 0.4.0: x 1 = draw the sky-view map (lib SkyView layout), z 1 = sky events
             // 0.18.0: what rain leaves of the sun, moon, stars and everything among them. From light rain up (0.4) the sky is
             // closed, as vanilla's is; a thin drizzle lets a little through. (Atmosphera's own cloud deck hid them until 0.17.20.)
@@ -536,9 +536,15 @@ final class SkyGlsl {
                 float x = clamp(ang / rad, 0.0, 1.0);
                 float mu = sqrt(max(0.0, 1.0 - x * x));
                 float edge = 1.0 - smoothstep(rad - u_Fog.w, rad + u_Fog.w, ang);
-                disc = tint * (1.0 - 0.45 * (1.0 - mu)) * edge * fade;
+                vec3 limb = vec3(1.0);
+                if (u_Look2.z > 0.5) {
+                    // 0.18.3 VU-1 (golden_sun): white-gold at the center, gold at the limb, over the transmittance tint
+                    // (docs/Research/Lumis/OH-SHINY-SUN-STUDY.md, "One design for the sun").
+                    limb = mix(vec3(1.00, 0.97, 0.90), vec3(1.00, 0.80, 0.50), pow(1.0 - mu, 1.5));
+                }
+                disc = tint * limb * (1.0 - 0.45 * (1.0 - mu)) * edge * fade;
                 float corona = exp(-max(ang - rad, 0.0) / (rad * 0.7)) * 0.35 * (1.0 - edge);
-                return max(disc, tint * corona * fade);
+                return max(disc, tint * (u_Look2.z > 0.5 ? vec3(1.00, 0.80, 0.50) : vec3(1.0)) * corona * fade);
             }
 
             vec3 sky_saturate(vec3 c, float s) {
@@ -761,6 +767,17 @@ final class SkyGlsl {
                 vec3 col = pow(vec3(1.0) - exp(-lum * u_SkyCam.w), vec3(1.0 / 2.2));
                 if (!mapMode) {
                     col = max(col, sky_sun(dir, sunT) * sky_open());
+                    if (u_Look2.z > 0.5 && u_SkyCam.y > -0.1) {
+                        // 0.18.3 VU-1 (golden_sun): a soft glow round the sun in two lobes (3.8 and 11.5 degrees), in the
+                        // sun's tint warmed halfway to the limb gold, on top of the model's Mie glow.
+                        float sa = acos(clamp(dot(dir, u_Sun.xyz), -1.0, 1.0));
+                        float glow = exp(-sa * sa * 111.4) * 0.30 + exp(-sa * sa * 12.5) * 0.06;
+                        if (glow > 0.002) {
+                            float sp = max(sunT.r, max(sunT.g, sunT.b));
+                            vec3 st = sunT / max(sp, 1e-5) * mix(vec3(1.0), vec3(1.00, 0.80, 0.50), 0.5);
+                            col += st * (glow * smoothstep(0.0, 0.02, sp) * (1.0 - u_Look.z)) * sky_open();
+                        }
+                    }
                 }
                 // 0.7.0: the occasional sights, all behind one uniform branch (nothing runs on an ordinary sky).
                 bool fx = !mapMode && u_Map.z > 0.5;
