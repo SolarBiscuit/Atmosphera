@@ -18,7 +18,6 @@ public final class AtmospheraConfig {
     public static AtmosOption<Integer> horizonBlend;
     public static AtmosOption<Boolean> packSunMoon;
     public static AtmosOption<Double> sunSize;
-    public static AtmosOption<Boolean> goldenSun;
     public static AtmosOption<Double> moonSize;
     /** 0.12.0: the size of the moon's surface map. */
     public static AtmosOption<com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Detail> moonDetail;
@@ -114,11 +113,6 @@ public final class AtmospheraConfig {
                 "Use the resource pack's sun and moon textures instead of Atmosphera's own sun and moon.");
         sunSize = config.percent("sun_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Sun size",
                 "100% is a disc 1.5 degrees across (the real sun is half that; vanilla's is far larger).");
-        config.fileOnly(true);
-        goldenSun = config.toggle("golden_sun", false, ChangeTier.LIVE, "Golden sun (test)",
-                "0.18.3 measurement switch (VU-1, with Lumis 0.16.0 Radiance): a white-gold disc going gold at its edge "
-                        + "and a soft two-part glow round the sun. Off: the 0.18.2 sun. Read every frame.");
-        config.fileOnly(false);
         moonSize = config.percent("moon_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Moon size",
                 "100% is a disc 2.3 degrees across.");
         moonDetail = config.choice("moon_detail", com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Detail.HIGH, ChangeTier.LIVE,

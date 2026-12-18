@@ -499,7 +499,7 @@ public final class SkyPass {
             GL20C.glUniform4f(u[10], AtmospheraConfig.stars.get().floatValue(), AtmospheraConfig.milkyWay.get().floatValue(),
                     (float) Math.cos(rotation), (float) Math.sin(rotation));
             GL20C.glUniform4f(u[14], AtmospheraConfig.airglow.get().floatValue(), AtmospheraConfig.starAmount.get().floatValue(),
-                    AtmospheraConfig.goldenSun.get() ? 1f : 0f, 0f);
+                    0f, 0f);
             GL20C.glUniform4f(u[11], AtmospheraConfig.skySaturation.get().floatValue(),
                     (float) Math.toRadians(AtmospheraConfig.horizonBlend.get()), rain, thunder);
             float[] fog = RenderSystem.getShaderFogColor();
