@@ -498,8 +498,9 @@ public final class SkyPass {
             float rotation = level.getSunAngle(partial);
             GL20C.glUniform4f(u[10], AtmospheraConfig.stars.get().floatValue(), AtmospheraConfig.milkyWay.get().floatValue(),
                     (float) Math.cos(rotation), (float) Math.sin(rotation));
+            // z: 0.18.5, the family's golden sun switch (Lumis's "Golden sun"; on without Lumis).
             GL20C.glUniform4f(u[14], AtmospheraConfig.airglow.get().floatValue(), AtmospheraConfig.starAmount.get().floatValue(),
-                    0f, 0f);
+                    com.solarbiscuit.atmosphera.lib.world.SkySource.goldenSun() ? 1f : 0f, 0f);
             GL20C.glUniform4f(u[11], AtmospheraConfig.skySaturation.get().floatValue(),
                     (float) Math.toRadians(AtmospheraConfig.horizonBlend.get()), rain, thunder);
             float[] fog = RenderSystem.getShaderFogColor();
