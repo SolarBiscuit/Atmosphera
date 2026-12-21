@@ -8,7 +8,7 @@ Sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) sui
 physically based sky with sunsets, stars, night photos, nebulae, auroras, halos and rainbows, biome fog and distant
 haze, **without a shaderpack**.
 
-**Current version: 0.18.2** (needs AtmospheraLib 0.17.2 or newer). Since 0.18.1 the jar is 19 MB: the pictures are
+**Current version: 0.18.6** (needs AtmospheraLib 0.17.9 or newer). Since 0.18.1 the jar is 19 MB: the pictures are
 sized for a 4K screen (night photos up to 4096 pixels, the purple ones full size, nebulae and the moon map 2048).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
@@ -114,7 +114,7 @@ drawing has not changed since, apart from the cirrocumulus. The cloud time inclu
 composite.
 
 ## Install
-1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.17.0 or newer.
+1. Forge 1.20.1 (47.x) and [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) 0.17.9 or newer.
 2. Put the Atmosphera jar in `mods/`.
 3. Options are on the "Atmosphera" page in Video Settings (with Xenon or Embeddium), and in
    `config/Atmosphera/atmosphera-client.toml`.

@@ -107,6 +107,8 @@ public final class SkyPass {
     private static int skyMap;
     private static int skyMapFbo;
     private static int skyMapRow;
+    /** 0.18.6 (deep-dive ATMOS-003): the framebuffer was incomplete; not tried again until a release (shader reload). */
+    private static boolean skyMapFailed;
     private static long skyMapFrame = -1;
     private static final float[] TMP = new float[3];
     /** 0.15.1: the night sky's base colour (was an array made on every call). */
@@ -532,7 +534,7 @@ public final class SkyPass {
 
             // 0.4.0 "Mirror": the sky-view map for water reflections, 8 of 64 rows a frame.
             boolean fresh = skyMap == 0;
-            if (com.solarbiscuit.atmosphera.lib.world.SkyView.wanted() && (!fresh || createSkyMap())) {
+            if (com.solarbiscuit.atmosphera.lib.world.SkyView.wanted() && (!fresh || !skyMapFailed && createSkyMap())) {
                 GpuTimers.begin("atmosphera_skyview");
                 GL20C.glUniform4f(u[15], 1f, 0f, 0f, 0f);
                 GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, skyMapFbo);
@@ -573,8 +575,10 @@ public final class SkyPass {
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
             Atmosphera.LOGGER.error("Atmosphera sky view framebuffer incomplete; water reflections keep the plain sky colour");
             releaseSkyMap();
+            skyMapFailed = true; // before 0.18.6 it was created, found incomplete and deleted again every frame
             return false;
         }
+        skyMapRow = 0;
         return true;
     }
 
@@ -686,6 +690,7 @@ public final class SkyPass {
         }
         transmittance = multiScatter = skyView = 0;
         releaseSkyMap();
+        skyMapFailed = false;
         NebulaImages.release();
         MoonMap.release();
         NightSky.release();

@@ -165,23 +165,13 @@ public final class NightSky {
                 }
             }
         }
-        long night = Math.max(0L, Math.floorDiv(level.getDayTime() - 6000L, 24000L));
+        long night = nightIndex(level.getDayTime());
         long seed = dimHash(level) * 0x9E3779B97F4A7C15L ^ 0x6E69676874L;
         if (seed != cacheSeed || night < cacheNight || night >= periodStart + periodLength) {
-            // Walk the periods from night 0 (a few thousand cheap steps at most; redone only on a new period).
-            long start = 0L;
-            int k = 0;
-            while (true) {
-                int length = 14 + (int) (15 * unit(mix(seed ^ (k + 1L) * 0xBF58476D1CE4E5B9L)));
-                if (night < start + length) {
-                    periodStart = start;
-                    periodLength = length;
-                    periodNumber = k;
-                    break;
-                }
-                start += length;
-                k++;
-            }
+            findPeriod(seed, night, PERIOD);
+            periodStart = PERIOD[0];
+            periodLength = (int) PERIOD[1];
+            periodNumber = (int) PERIOD[2];
             cacheSeed = seed;
             cacheNight = night;
             placeFor(level, periodNumber);
@@ -191,6 +181,38 @@ public final class NightSky {
             raw = (raw + 1) % PHOTOS.length;
         }
         return META[raw] != null ? raw : -1;
+    }
+
+    /**
+     * 0.18.6 (deep-dive ATMOS-001): the walk below starts at night 0, so it is cut at this many nights (about 2,700
+     * years of play, some 50,000 steps). A later night counts from 0 again, so a world with a huge day time (a command or
+     * an edited save) no longer hangs the render thread. Below the cap the photo of every night is what it was.
+     */
+    static final long NIGHT_CAP = 1_000_000L;
+    private static final long[] PERIOD = new long[3];
+
+    /** The night a day time belongs to, folded under {@link #NIGHT_CAP}; no overflow for any long. */
+    public static long nightIndex(long dayTime) {
+        long night = dayTime <= 6000L ? 0L : (dayTime - 6000L) / 24000L;
+        return night < NIGHT_CAP ? night : night % NIGHT_CAP;
+    }
+
+    /** The photo period holding {@code night}: out[0] its first night, out[1] its length, out[2] its number. */
+    public static void findPeriod(long seed, long night, long[] out) {
+        long start = 0L;
+        int k = 0;
+        long target = Math.max(0L, Math.min(night, NIGHT_CAP - 1));
+        while (true) {
+            int length = 14 + (int) (15 * unit(mix(seed ^ (k + 1L) * 0xBF58476D1CE4E5B9L)));
+            if (target < start + length) {
+                out[0] = start;
+                out[1] = length;
+                out[2] = k;
+                return;
+            }
+            start += length;
+            k++;
+        }
     }
 
     private static int weighted(long seed, int k) {

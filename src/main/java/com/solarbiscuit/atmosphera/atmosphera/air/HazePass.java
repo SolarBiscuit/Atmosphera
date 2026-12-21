@@ -121,14 +121,16 @@ public final class HazePass {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }
-            bind(12, scene.depthTexture());
-            bind(11, dh);
+            // 0.18.6 (deep-dive ATMOS-002): the lib's post-pass units 32..34; unit 11 is one vanilla's GlStateManager
+            // tracks, so binding there made it skip its next bind of the texture it thought was still on 11.
+            bind(0, scene.depthTexture());
+            bind(1, dh);
             int lut = SkyPass.horizonLut();
-            bind(13, lut);
+            bind(2, lut);
             GlCalls.useProgram(PROGRAM.id());
-            GL20C.glUniform1i(PROGRAM.u(0), 12);
-            GL20C.glUniform1i(PROGRAM.u(1), 11);
-            GL20C.glUniform1i(PROGRAM.u(2), 13);
+            GL20C.glUniform1i(PROGRAM.u(0), com.solarbiscuit.atmosphera.lib.gpu.PostUnits.unit(0));
+            GL20C.glUniform1i(PROGRAM.u(1), com.solarbiscuit.atmosphera.lib.gpu.PostUnits.unit(1));
+            GL20C.glUniform1i(PROGRAM.u(2), com.solarbiscuit.atmosphera.lib.gpu.PostUnits.unit(2));
             GL20C.glUniformMatrix4fv(PROGRAM.u(3), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             GL20C.glUniform4f(PROGRAM.u(4), half, 96f, lut != 0 ? 1f : 0f, SkyPass.horizonExposure());
             GL20C.glUniform4f(PROGRAM.u(5), SkyPass.sunAzimuth(), SkyPass.horizonAngle(), (float) ctx.camera().y, dh != 0 ? 1f : 0f);
@@ -141,16 +143,17 @@ public final class HazePass {
             GlslPrograms.drawFullscreen();
             GL11C.glDisable(GL11C.GL_BLEND);
         } finally {
-            for (int unit = 11; unit <= 13; unit++) {
-                GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+            for (int slot = 0; slot <= 2; slot++) {
+                GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(slot));
                 GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             }
             saved.restore();
         }
     }
 
-    private static void bind(int unit, int texture) {
-        GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+    /** Binds a 2D texture on post-pass slot {@code slot} (unit 32 + slot). */
+    private static void bind(int slot, int texture) {
+        GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(slot));
         GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
