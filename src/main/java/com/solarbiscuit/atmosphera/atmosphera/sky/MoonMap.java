@@ -30,7 +30,7 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * The Moon's surface (0.12.0): NASA's LRO map of the near side (the face the Moon always turns to the Earth), an
- * equirectangular greyscale image from longitude -90 to +90 degrees in {@code textures/moon/near_side.jpg}
+ * equirectangular grayscale image from longitude -90 to +90 degrees in {@code textures/moon/near_side.jpg}
  * (NASA's Scientific Visualization Studio, CGI Moon Kit; see THIRD_PARTY_NOTICES.md). Decoded off the render thread with
  * stb_image as one channel, halved to the "Moon detail" size, uploaded as R8 in strips of rows over a few frames,
  * mipmapped. Until it is ready the sky draws a smooth stand-in (no texture detail). Same pattern as {@link NebulaImages}.

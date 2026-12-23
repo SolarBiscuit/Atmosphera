@@ -20,7 +20,7 @@ import org.lwjgl.opengl.GL20C;
 /**
  * 0.9.0 "Omens": the blood moon on a skybox's moon (Dramatic Skies and other Nuit skies), for when Atmosphera's own sky
  * is off and a skybox draws the moon. Atmosphera cannot reach into the skybox's texture, so it multiplies the sky's
- * colour round the moon's direction by the eclipse's tint: a soft disc, 7 degrees in radius, at the lib's SKY stage
+ * color round the moon's direction by the eclipse's tint: a soft disc, 7 degrees in radius, at the lib's SKY stage
  * (after the skybox, before the terrain). Vanilla's own moon is tinted by {@code LevelRendererMoonMixin} instead, and
  * Atmosphera's moon in its sky program. A feature of its own, so it runs while the sky feature is off; it draws only
  * during an eclipse.
@@ -93,7 +93,7 @@ public final class MoonOverlay {
             void main() {
                 vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
                 float c = dot(normalize(far.xyz / far.w), u_Moon.xyz);
-                // Full within 7 degrees of the moon's centre, gone by 10.
+                // Full within 7 degrees of the moon's center, gone by 10.
                 float mask = smoothstep(0.9848, 0.9925, c);
                 if (mask <= 0.0) {
                     discard;

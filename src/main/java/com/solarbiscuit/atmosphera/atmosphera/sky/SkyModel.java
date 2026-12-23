@@ -100,9 +100,9 @@ public final class SkyModel {
     }
 
     /**
-     * The colour of sunlight at a height (0.12.0): the sun's transmittance through the atmosphere to {@code heightKm}
+     * The color of sunlight at a height (0.12.0): the sun's transmittance through the atmosphere to {@code heightKm}
      * for the sun's cosine-zenith, relative to the noon sun at that height, with part of the brightness lost near the
-     * horizon given back (the eye adapts; the colour keeps its red). 0 once the Earth's shadow covers that height.
+     * horizon given back (the eye adapts; the color keeps its red). 0 once the Earth's shadow covers that height.
      * Returns false before the tables are built. Any thread.
      */
     public static boolean sunlight(double heightKm, float muS, float[] out) {

@@ -28,9 +28,9 @@ import net.minecraftforge.common.MinecraftForge;
  * The air (0.6.0 "Air"): the game's fog shaped by the biomes around the camera, the weather and the time of day,
  * re-implemented from scratch for Atmosphera (Atmospherics, whose fog this replaces, is ARR).
  * <ul>
- *   <li>Biome fog: colour tint and fog distance from {@link AirData} profiles, averaged over the camera's biome and
+ *   <li>Biome fog: color tint and fog distance from {@link AirData} profiles, averaged over the camera's biome and
  *       eight around it (48 blocks out), sampled a few times a second and eased over about 3 s, so borders blend.</li>
- *   <li>Weather fog: rain draws the fog in and greys it, thunder more.</li>
+ *   <li>Weather fog: rain draws the fog in and grays it, thunder more.</li>
  *   <li>Dawn mist: low over water and wet ground around sunrise, thinning as the sun climbs; rarer in dry biomes.</li>
  * </ul>
  * Only the overworld's kind of sky, only terrain fog (not water, lava, powder snow or blindness, which vanilla and
@@ -40,7 +40,7 @@ import net.minecraftforge.common.MinecraftForge;
 public final class AirFog {
     private static AtmosFeature feature;
 
-    // Eased state: the fog tint colour and amount, fog distance scale, haze scale, mist scale.
+    // Eased state: the fog tint color and amount, fog distance scale, haze scale, mist scale.
     private static float tintR;
     private static float tintG;
     private static float tintB;
@@ -49,7 +49,7 @@ public final class AirFog {
     private static float haze = 1f;
     private static float mist = 1f;
     private static float wet;
-    /** 0.12.0: the sandstorm look of the biomes around (share of the ring with a storm profile, its colour and fog). */
+    /** 0.12.0: the sandstorm look of the biomes around (share of the ring with a storm profile, its color and fog). */
     private static float storm;
     private static float stormR;
     private static float stormG;
@@ -125,7 +125,7 @@ public final class AirFog {
     private static boolean arrived = true;
 
     /**
-     * Samples the biomes around the camera (four times a second) and eases the state. Called from the colour event.
+     * Samples the biomes around the camera (four times a second) and eases the state. Called from the color event.
      * 0.16.8 (PF-ATM-4, PF-X-5): by time, not every 10 frames (the old comment said ticks; at 260 fps that was 26
      * samples of 9 biomes a second).
      */
@@ -248,17 +248,17 @@ public final class AirFog {
         float green = event.getGreen() + (tintG * brightness(event) - event.getGreen()) * a;
         float blue = event.getBlue() + (tintB * brightness(event) - event.getBlue()) * a;
         if (AtmospheraConfig.weatherFog.get()) {
-            // Rain and thunder grey the fog (towards its own brightness).
+            // Rain and thunder gray the fog (towards its own brightness).
             float partial = (float) event.getPartialTick();
             float wetNow = Wetness.now(level, partial);
-            float grey = 0.5f * wetNow + 0.2f * level.getThunderLevel(partial);
+            float gray = 0.5f * wetNow + 0.2f * level.getThunderLevel(partial);
             float l = 0.3f * red + 0.59f * green + 0.11f * blue;
-            // 0.12.0: in a sandstorm the fog turns the storm profile's sand colour instead of grey.
+            // 0.12.0: in a sandstorm the fog turns the storm profile's sand color instead of gray.
             float sand = sandstorm(wetNow);
             float bright = brightness(event);
-            red += (l - red) * grey * (1f - sand);
-            green += (l - green) * grey * (1f - sand);
-            blue += (l - blue) * grey * (1f - sand);
+            red += (l - red) * gray * (1f - sand);
+            green += (l - green) * gray * (1f - sand);
+            blue += (l - blue) * gray * (1f - sand);
             red += (stormR * bright - red) * sand * 0.85f;
             green += (stormG * bright - green) * sand * 0.85f;
             blue += (stormB * bright - blue) * sand * 0.85f;
@@ -269,7 +269,7 @@ public final class AirFog {
         event.setBlue(clamp01(blue));
     }
 
-    /** The fog colour's own brightness (day/night): the biome colour is scaled to it, so nights stay dark. */
+    /** The fog color's own brightness (day/night): the biome color is scaled to it, so nights stay dark. */
     private static float brightness(ViewportEvent.ComputeFogColor event) {
         float max = Math.max(event.getRed(), Math.max(event.getGreen(), event.getBlue()));
         return Math.min(1f, max * 1.15f);

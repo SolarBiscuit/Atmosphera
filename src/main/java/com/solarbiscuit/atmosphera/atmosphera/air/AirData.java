@@ -25,16 +25,16 @@ import java.util.Map;
  * { "biomes": ["minecraft:swamp", "#forge:is_swamp"], "priority": 10,
  *   "fog_color": "#8E9A84", "tint": 0.45, "fog_distance": 0.55, "haze": 1.3, "mist": 1.5 }
  * </pre>
- * {@code tint} blends the game's fog colour towards {@code fog_color}; {@code fog_distance} scales how far terrain fog
+ * {@code tint} blends the game's fog color towards {@code fog_color}; {@code fog_distance} scales how far terrain fog
  * starts and ends (below 1 = denser); {@code haze} scales the distant haze; {@code mist} scales the dawn mist. The
  * highest-priority profile matching a biome wins; a biome no file names gets the neutral profile.
  * <p>
  * 0.12.0: an optional {@code "storm": {"fog_color": "#C9A46E", "fog_distance": 0.3, "haze": 3.0}} is how the air looks
- * while it rains there (in dry sandy biomes, where no rain falls, a sandstorm): the fog closes in towards that colour
- * instead of turning grey.
+ * while it rains there (in dry sandy biomes, where no rain falls, a sandstorm): the fog closes in towards that color
+ * instead of turning gray.
  */
 public final class AirData {
-    /** One profile; colours linear 0..1 like the game's fog colour. */
+    /** One profile; colors linear 0..1 like the game's fog color. */
     public record Profile(float r, float g, float b, float tint, float fogDistance, float haze, float mist,
                           float stormR, float stormG, float stormB, float storm, float stormFog, float stormHaze) {
     }
@@ -121,7 +121,7 @@ public final class AirData {
                 ids.add(id);
             }
         }
-        // 0.14.2: AtmospheraLib's readers (0.11.0); an unreadable colour is black, an unreadable number its default.
+        // 0.14.2: AtmospheraLib's readers (0.11.0); an unreadable color is black, an unreadable number its default.
         int rgb = json.has("fog_color") ? Math.max(0, com.solarbiscuit.atmosphera.lib.util.Colors.parseRgb(
                 json.get("fog_color").getAsString())) : 0;
         JsonObject storm = json.has("storm") && json.get("storm").isJsonObject() ? json.getAsJsonObject("storm") : null;
@@ -136,7 +136,7 @@ public final class AirData {
         return new Entry(ids, tags, json.has("priority") ? json.get("priority").getAsInt() : 0, profile);
     }
 
-    /** 0.15.1: finite and clamped (a negative tint pushed the fog colour below zero; NaN reached the fog). */
+    /** 0.15.1: finite and clamped (a negative tint pushed the fog color below zero; NaN reached the fog). */
     private static float f(JsonObject json, String key, float fallback, float min, float max) {
         float v = com.solarbiscuit.atmosphera.lib.util.JsonPresets.f(json, key, fallback);
         return Float.isFinite(v) ? Math.max(min, Math.min(max, v)) : fallback;

@@ -40,9 +40,9 @@ import java.nio.ByteBuffer;
  * Atmosphera's sky (0.3.0 "Firmament"): one full-screen draw at the lib's {@code SKY} stage (Forge's AFTER_SKY, before
  * terrain), over vanilla's sky. A physically based atmosphere from three look-up tables (see {@link SkyGlsl}), a
  * procedural sun, moon and stars (or the resource pack's sun and moon), and a horizon that fades into the game's fog
- * colour, so terrain fog (and Atmospherics' biome fog) meets the sky without a seam.
+ * color, so terrain fog (and Atmospherics' biome fog) meets the sky without a seam.
  * <p>
- * The drawn sky's colour above the camera goes to the lib's {@link SkySource} from {@link SkyModel} (a Java twin of the
+ * The drawn sky's color above the camera goes to the lib's {@link SkySource} from {@link SkyModel} (a Java twin of the
  * model, no GPU readback), so Torrente's reflections and Lumis follow it.
  */
 public final class SkyPass {
@@ -95,7 +95,7 @@ public final class SkyPass {
     private static float lastSunAzimuth;
     private static float lastHorizon;
 
-    /** The sky-view table while the sky was drawn lately, else 0 (the haze then uses the fog colour). */
+    /** The sky-view table while the sky was drawn lately, else 0 (the haze then uses the fog color). */
     public static int horizonLut() {
         return drawn() ? skyView : 0;
     }
@@ -125,7 +125,7 @@ public final class SkyPass {
     private static boolean skyMapFailed;
     private static long skyMapFrame = -1;
     private static final float[] TMP = new float[3];
-    /** 0.15.1: the night sky's base colour (was an array made on every call). */
+    /** 0.15.1: the night sky's base color (was an array made on every call). */
     private static final float[] NIGHT_SKY = {0.010f, 0.014f, 0.030f};
     private static boolean eventsUploaded;
 
@@ -194,7 +194,7 @@ public final class SkyPass {
             @Override
             public boolean dayLight(float[] rgb) {
                 // 0.13.0 (lib 0.10.2): the daytime ice-crystal sights brighten the daylight a little (Lumis adds up to
-                // 15%): a bright halo and sun dogs warm-white, a circumzenithal arc bluish, light pillars the sun's colour.
+                // 15%): a bright halo and sun dogs warm-white, a circumzenithal arc bluish, light pillars the sun's color.
                 if (SunSource.dirY() <= 0f) {
                     return false;
                 }
@@ -225,7 +225,7 @@ public final class SkyPass {
     private static final int[] NEB_WANTED = {-1, -1, -1};
 
     /**
-     * The nebulae's light (0.9.0; 0.10.0: all of them): each one's mean colour in linear values scaled to luminance 1,
+     * The nebulae's light (0.9.0; 0.10.0: all of them): each one's mean color in linear values scaled to luminance 1,
      * times how strongly it shows (its brightness option, how high it stands, the night, the rain, and its size:
      * about 1 for a nebula of 17 degrees, up to 1.6 for the largest), summed. Lumis weighs it against the moon.
      */
@@ -237,7 +237,7 @@ public final class SkyPass {
         rgb[0] = rgb[1] = rgb[2] = 0f;
         boolean any = false;
         for (int k = 0; k < SkyEvents.nebulaCount; k++) {
-            if (!NebulaImages.meanColour(k, NEB_MEAN)) {
+            if (!NebulaImages.meanColor(k, NEB_MEAN)) {
                 continue;
             }
             float size = Math.max(0.5f, Math.min(1.6f, SkyEvents.NEB[8 * k + 7] / 0.3f));
@@ -266,7 +266,7 @@ public final class SkyPass {
     }
 
     /**
-     * The full-moon cell of the pack's moon_phases.png: the farthest texel from the cell's centre that is at least half
+     * The full-moon cell of the pack's moon_phases.png: the farthest texel from the cell's center that is at least half
      * as bright as the brightest, in moon radii (the shader's quad spans +-2 moon radii over the cell). 1 when the
      * texture cannot be read (vanilla's moon fills half the cell).
      */
@@ -322,7 +322,7 @@ public final class SkyPass {
     }
 
     /**
-     * The drawn sky's colour high above the camera, in the game's display values (like {@code getSkyColor}); mirrors
+     * The drawn sky's color high above the camera, in the game's display values (like {@code getSkyColor}); mirrors
      * the sky program's main for the zenith.
      */
     private static boolean skyColor(float[] rgb) {
@@ -333,12 +333,12 @@ public final class SkyPass {
         SkyModel.zenith(sunY, TMP);
         float exposure = exposure(sunY);
         float dim = 1f - 0.35f * rain - 0.2f * thunder;
-        float grey = 0.2126f * TMP[0] + 0.7152f * TMP[1] + 0.0722f * TMP[2];
+        float gray = 0.2126f * TMP[0] + 0.7152f * TMP[1] + 0.0722f * TMP[2];
         float wet = 1f - 0.6f * rain;
         float night = 1f - smoothstep(-0.18f, 0.02f, sunY);
         float moon = 0.35f + 0.65f * moonBrightness;
         for (int c = 0; c < 3; c++) {
-            float lum = Math.max(0f, (grey + (TMP[c] - grey) * wet) * dim);
+            float lum = Math.max(0f, (gray + (TMP[c] - gray) * wet) * dim);
             rgb[c] = (float) Math.pow(1.0 - Math.exp(-lum * exposure), 1.0 / 2.2) + NIGHT_SKY[c] * moon * 0.6f * night;
         }
         float sat = AtmospheraConfig.skySaturation.get().floatValue();
@@ -490,8 +490,8 @@ public final class SkyPass {
                 NEB_U[u0 + 9] = -(w >= h ? 0.5f * w / h : 0.5f);
                 NEB_U[u0 + 10] = NebulaImages.fade(k);
                 NEB_U[u0 + 11] = Math.max(w, h);
-                // The glow round it: the image's mean colour, dimmer under a bright moon (it outshines the glow).
-                NebulaImages.meanColour(k, NEB_MEAN);
+                // The glow round it: the image's mean color, dimmer under a bright moon (it outshines the glow).
+                NebulaImages.meanColor(k, NEB_MEAN);
                 float glow = NebulaImages.fade(k) * (1f - 0.5f * moonBrightness);
                 NEB_U[u0 + 12] = NEB_MEAN[0] * glow;
                 NEB_U[u0 + 13] = NEB_MEAN[1] * glow;
@@ -609,7 +609,7 @@ public final class SkyPass {
         GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, skyMap, 0);
         GL20C.glDrawBuffers(GL30C.GL_COLOR_ATTACHMENT0);
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
-            Atmosphera.LOGGER.error("Atmosphera sky view framebuffer incomplete; water reflections keep the plain sky colour");
+            Atmosphera.LOGGER.error("Atmosphera sky view framebuffer incomplete; water reflections keep the plain sky color");
             releaseSkyMap();
             skyMapFailed = true; // before 0.18.6 it was created, found incomplete and deleted again every frame
             return false;

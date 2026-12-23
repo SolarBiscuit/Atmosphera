@@ -27,7 +27,7 @@ import org.lwjgl.opengl.GL20C;
  * CLOUDS stage, after the haze, and only while a bow shows (rare); it costs nothing otherwise.
  * <p>
  * The primary bow lies 42 degrees from the point opposite the sun, red outside; the fainter secondary at 51 degrees
- * with its colours reversed; the sky is a little brighter inside the primary and darker between the two (Alexander's
+ * with its colors reversed; the sky is a little brighter inside the primary and darker between the two (Alexander's
  * band). A moonbow is the same by a bright moon, nearly white. A fogbow is broad and white, from the fine drops of
  * mist. Each fades where the scene behind is near, for want of drops in front of it.
  */
@@ -105,11 +105,11 @@ public final class BowPass {
             uniform sampler2D u_Depth;
             uniform mat4 u_InvViewProj;
             uniform vec4 u_Bow;   // xyz the bow's axis (away from the sun or moon), w rainbow strength
-            uniform vec4 u_Bow2;  // x colour (1 a rainbow, towards 0 a white moonbow), y fogbow strength
+            uniform vec4 u_Bow2;  // x color (1 a rainbow, towards 0 a white moonbow), y fogbow strength
             in vec2 v_Uv;
             out vec4 fragColor;
 
-            // Pure colours from violet (0) to red (1).
+            // Pure colors from violet (0) to red (1).
             vec3 bow_spectrum(float t) {
                 float h = 0.75 * (1.0 - t);
                 return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);

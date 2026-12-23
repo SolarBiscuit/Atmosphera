@@ -15,8 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 0.9.0 "Omens": vanilla's moon during a lunar eclipse, for when Atmosphera's own sky is off. Vanilla reads the moon's
- * phase right before it draws the moon, with the shader colour set to white (alpha fading in rain); this tints that
- * colour copper red. Vanilla resets the colour itself after the stars. Optional ({@code require = 0}): a mod that
+ * phase right before it draws the moon, with the shader color set to white (alpha fading in rain); this tints that
+ * color copper red. Vanilla resets the color itself after the stars. Optional ({@code require = 0}): a mod that
  * replaces {@code renderSky} simply loses the tint.
  */
 @Mixin(LevelRenderer.class)
@@ -33,9 +33,9 @@ public abstract class LevelRendererMoonMixin {
         }
         SkyEvents.ensure(Minecraft.getInstance().level, partialTick);
         if (SkyEvents.discTint(ATMOSPHERA$TINT)) {
-            float[] colour = RenderSystem.getShaderColor();
-            RenderSystem.setShaderColor(colour[0] * ATMOSPHERA$TINT[0], colour[1] * ATMOSPHERA$TINT[1],
-                    colour[2] * ATMOSPHERA$TINT[2], colour[3]);
+            float[] color = RenderSystem.getShaderColor();
+            RenderSystem.setShaderColor(color[0] * ATMOSPHERA$TINT[0], color[1] * ATMOSPHERA$TINT[1],
+                    color[2] * ATMOSPHERA$TINT[2], color[3]);
         }
     }
 }

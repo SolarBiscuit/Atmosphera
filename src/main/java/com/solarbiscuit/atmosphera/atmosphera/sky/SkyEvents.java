@@ -83,7 +83,7 @@ public final class SkyEvents {
     private static int configuredNebulaCount;
     private static int forcedNebulaCount;
     /**
-     * 0.10.0: the night's nebulae, 8 floats each (centre xyz in the nebula frame, 1/sin radius, cone cosine, turn,
+     * 0.10.0: the night's nebulae, 8 floats each (center xyz in the nebula frame, 1/sin radius, cone cosine, turn,
      * strength, radius), their images, how many, and the nebula frame's turn (radians) about the sky's axis.
      */
     public static final float[] NEB = new float[24];
@@ -132,7 +132,7 @@ public final class SkyEvents {
     static final float[] DOGS = new float[8];
     /** Pillars: horizontal direction xy, 1 / width squared, height falloff. */
     static final float[] PILLAR = new float[PILLARS * 4];
-    /** Pillars: colour times intensity. */
+    /** Pillars: color times intensity. */
     static final float[] PILLAR_COL = new float[PILLARS * 4];
     /** Meteors, two rows each: head xyz + brightness, tail xyz + width. */
     static final float[] METEOR = new float[METEORS * 8];
@@ -604,9 +604,9 @@ public final class SkyEvents {
                 long hk = mix(h + 101L * k);
                 double radius = k == 0 ? r0 : r0 * (0.5 + 0.3 * unit(mix(hk + 5)));
                 // 0.15.1: plain locals (an array per attempt, every frame of a nebula night).
-                double centreX = 0.0;
-                double centreY = 0.0;
-                double centreZ = 0.0;
+                double centerX = 0.0;
+                double centerY = 0.0;
+                double centerZ = 0.0;
                 boolean placed = false;
                 for (int attempt = 0; attempt < 16 && !placed; attempt++) {
                     double az = 2.0 * Math.PI * unit(mix(hk + 20 + attempt));
@@ -621,9 +621,9 @@ public final class SkyEvents {
                         apart &= sep > 1.3 * (radius + NEB[8 * j + 7]);
                     }
                     if (apart) {
-                        centreX = cx;
-                        centreY = cy;
-                        centreZ = cz;
+                        centerX = cx;
+                        centerY = cy;
+                        centerZ = cz;
                         placed = true;
                     }
                 }
@@ -645,9 +645,9 @@ public final class SkyEvents {
                     }
                 }
                 int o = 8 * k;
-                NEB[o] = (float) centreX;
-                NEB[o + 1] = (float) centreY;
-                NEB[o + 2] = (float) centreZ;
+                NEB[o] = (float) centerX;
+                NEB[o + 1] = (float) centerY;
+                NEB[o + 2] = (float) centerZ;
                 NEB[o + 3] = (float) (1.0 / Math.sin(radius));
                 NEB[o + 4] = (float) Math.cos(Math.min(radius * 1.45, Math.PI * 0.5));
                 NEB[o + 5] = unit(mix(hk + 7)) * 6.2831853f;// the image's turn on the sky
@@ -663,7 +663,7 @@ public final class SkyEvents {
             logNebulae(day);
         }
 
-        // u_Fx4: the Earth's shadow on the moon, in moon radii: its centre (xy), its radius (z), the effect (w).
+        // u_Fx4: the Earth's shadow on the moon, in moon radii: its center (xy), its radius (z), the effect (w).
         float blood = strength[Effect.BLOOD_MOON.ordinal()];
         eclipseCover = 0f;
         if (blood > 0f) {
@@ -825,17 +825,17 @@ public final class SkyEvents {
                     continue;
                 }
                 double length = Math.toRadians(8.0 + 12.0 * unit(mix(h + 6)));
-                double travelled = length * age / duration;
-                double tail = Math.min(travelled, Math.toRadians(4.5));
+                double traveled = length * age / duration;
+                double tail = Math.min(traveled, Math.toRadians(4.5));
                 int o = meteorCount * 8;
                 float glow = (float) Math.sin(Math.PI * age / duration);
-                METEOR[o] = (float) (px + vx / vl * travelled);
-                METEOR[o + 1] = (float) (py + vy / vl * travelled);
-                METEOR[o + 2] = (float) (pz + vz / vl * travelled);
+                METEOR[o] = (float) (px + vx / vl * traveled);
+                METEOR[o + 1] = (float) (py + vy / vl * traveled);
+                METEOR[o + 2] = (float) (pz + vz / vl * traveled);
                 METEOR[o + 3] = glow * (0.5f + 1.0f * unit(mix(h + 7))) * visible;
-                METEOR[o + 4] = (float) (px + vx / vl * (travelled - tail));
-                METEOR[o + 5] = (float) (py + vy / vl * (travelled - tail));
-                METEOR[o + 6] = (float) (pz + vz / vl * (travelled - tail));
+                METEOR[o + 4] = (float) (px + vx / vl * (traveled - tail));
+                METEOR[o + 5] = (float) (py + vy / vl * (traveled - tail));
+                METEOR[o + 6] = (float) (pz + vz / vl * (traveled - tail));
                 METEOR[o + 7] = 0.0016f;
                 meteorCount++;
             }
@@ -847,7 +847,7 @@ public final class SkyEvents {
 
     /**
      * 0.9.0: once per night (and set of images), where the nebulae are: each image and the camera angles (yaw, pitch,
-     * as /tp takes them) that face its centre now. For players looking for them and for test scenes.
+     * as /tp takes them) that face its center now. For players looking for them and for test scenes.
      */
     private static void logNebulae(long day) {
         int key = nebulaCount * 1000003 + NEB_IMAGE[0] * 10007 + NEB_IMAGE[1] * 101 + NEB_IMAGE[2];

@@ -29,7 +29,7 @@ import java.util.concurrent.CompletableFuture;
 /**
  * 0.14.0 "Night skies": night-sky styles from photographs (docs/Research/Atmosphera/sky images, prepared by
  * tools/Atmosphera/scripts/nightsky/prep_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}). A
- * style colours the whole night sky (its photo's edge colour) and lays its photo on the sky dome as one large patch;
+ * style colors the whole night sky (its photo's edge color) and lays its photo on the sky dome as one large patch;
  * the procedural stars stay on top, thinned inside it. 0.17.2 (AR-13): the patch stands still in the sky (upright, at a
  * hashed bearing, 40 to 55 degrees up) instead of rising and setting with the stars, and it is about 20% larger.
  * <p>
@@ -98,7 +98,7 @@ public final class NightSky {
     /** Cache of the period walk: the period containing night {@code cacheNight}. */
     private static long cacheNight = UNKNOWN_NIGHT;
     private static long cacheSeed;
-    /** The patch's placement on the sky dome (world frame) for the current period: centre, long axis. */
+    /** The patch's placement on the sky dome (world frame) for the current period: center, long axis. */
     private static final float[] CENTER = new float[3];
     private static final float[] AXIS = new float[3];
 
@@ -252,7 +252,7 @@ public final class NightSky {
 
     /**
      * Where the period's photo stands. 0.17.2 (AR-13): fixed on the sky dome (world frame, y up), no longer in the stars'
-     * frame: the centre at a hashed bearing, 40 to 55 degrees up, the photo upright (its top towards the zenith, its
+     * frame: the center at a hashed bearing, 40 to 55 degrees up, the photo upright (its top towards the zenith, its
      * bottom, where the horizon was cut away, towards the horizon). The same hash for every player. Uses the loaded
      * photo's shape (landscape or portrait); {@link #uniforms} places it again once the photo is in.
      */
@@ -269,7 +269,7 @@ public final class NightSky {
 
     /** The long axis for the photo's shape: upright, its top towards the zenith (0.17.2). */
     private static void orient() {
-        // "Up" on the photo: the zenith in the tangent plane at the centre.
+        // "Up" on the photo: the zenith in the tangent plane at the center.
         double ux = -CENTER[0] * CENTER[1];
         double uy = 1.0 - CENTER[1] * CENTER[1];
         double uz = -CENTER[2] * CENTER[1];
@@ -278,7 +278,7 @@ public final class NightSky {
         uy /= ul;
         uz /= ul;
         if (width >= height) {
-            // Landscape: the long axis is horizontal (up x centre), so that centre x axis, the photo's top, is up.
+            // Landscape: the long axis is horizontal (up x center), so that center x axis, the photo's top, is up.
             AXIS[0] = (float) (uy * CENTER[2] - uz * CENTER[1]);
             AXIS[1] = (float) (uz * CENTER[0] - ux * CENTER[2]);
             AXIS[2] = (float) (ux * CENTER[1] - uy * CENTER[0]);
@@ -311,8 +311,8 @@ public final class NightSky {
     }
 
     /**
-     * The four uniform vectors: u_Photo0 (centre, 1 / tan of half the long side), u_Photo1 (long axis, short / long
-     * side, negative when the long side is the image's height), u_Photo2 (the night sky's colour, w strength:
+     * The four uniform vectors: u_Photo0 (center, 1 / tan of half the long side), u_Photo1 (long axis, short / long
+     * side, negative when the long side is the image's height), u_Photo2 (the night sky's color, w strength:
      * exposure x option x fade-in; 0 without a photo), u_Photo3 (x 1 hides the procedural Milky Way inside the photo).
      */
     public static void uniforms(float[] out) {

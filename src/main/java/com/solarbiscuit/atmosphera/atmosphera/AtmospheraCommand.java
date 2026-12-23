@@ -101,9 +101,9 @@ public final class AtmospheraCommand {
             String line = String.format(Locale.ROOT, "  %s: %s%s", effect.id,
                     mode == SkyEvents.ON ? "forced on" : mode == SkyEvents.OFF ? "forced off" : "chance",
                     strength > 0.01f ? String.format(Locale.ROOT, ", showing %.0f%%", strength * 100f) : "");
-            ChatFormatting colour = strength > 0.01f ? ChatFormatting.GREEN : mode != SkyEvents.AUTO ? ChatFormatting.YELLOW
+            ChatFormatting color = strength > 0.01f ? ChatFormatting.GREEN : mode != SkyEvents.AUTO ? ChatFormatting.YELLOW
                     : ChatFormatting.GRAY;
-            source.sendSuccess(() -> Component.literal(line).withStyle(colour), false);
+            source.sendSuccess(() -> Component.literal(line).withStyle(color), false);
         }
         if (!AtmospheraConfig.events.get()) {
             source.sendSuccess(() -> Component.literal("  Sky events are off in the config (events.enabled); forced ones still show.")

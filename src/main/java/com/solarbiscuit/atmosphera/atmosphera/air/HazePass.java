@@ -28,9 +28,9 @@ import org.lwjgl.opengl.GL20C;
  * Distant haze (0.6.0 "Air"): aerial perspective over the terrain, LOD terrain (NeoVoxy/Voxy in the scene depth,
  * Distant Horizons through the lib's LodHost) and everything else that is not sky. One full-resolution pass at the
  * lib's CLOUDS stage: {@code scene * T + haze * (1 - T)}, with T falling with distance beyond 96
- * blocks (half at a couple of kilometres in clear weather, much nearer in rain), denser low down. The haze colour is
+ * blocks (half at a couple of kilometers in clear weather, much nearer in rain), denser low down. The haze color is
  * the drawn sky's horizon in the view's direction (Atmosphera's sky-view table, so it glows towards the sun) mixed with
- * the fog colour (the biome's air); without Atmosphera's sky, the fog colour. Vanilla's fog still ends the render
+ * the fog color (the biome's air); without Atmosphera's sky, the fog color. Vanilla's fog still ends the render
  * distance; the haze reaches the far terrain vanilla fog never touches.
  * <p>
  * 0.16.2 (lib 0.12.0 LodHost, LodFogChain): the haze owns the LOD fog while it draws over the LODs, so NeoVoxy's (or
@@ -167,7 +167,7 @@ public final class HazePass {
             uniform mat4 u_InvViewProj;
             uniform vec4 u_Haze;     // x half distance, y start, z 1 = sky table bound, w exposure
             uniform vec4 u_Sky;      // x sun azimuth, y horizon elevation, z camera y, w 1 = DH depth bound
-            uniform vec4 u_FogCol;   // rgb fog colour (the biome's air)
+            uniform vec4 u_FogCol;   // rgb fog color (the biome's air)
             uniform vec4 u_Forward;  // xyz camera look direction, w LOD reach (blocks, 0 unknown; 0.16.2)
             in vec2 v_Uv;
             out vec4 fragColor;

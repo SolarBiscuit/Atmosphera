@@ -68,7 +68,7 @@ public final class NebulaImages {
     private static final Slot[] SLOT = {new Slot(0), new Slot(1), new Slot(2)};
     private static boolean failedLogged;
 
-    /** A decoded image (AtmospheraLib's StreamedImage, 0.14.2) with its mean colour. */
+    /** A decoded image (AtmospheraLib's StreamedImage, 0.14.2) with its mean color. */
     private static final class Decoded {
         final StreamedImage.Decoded image;
         final ByteBuffer pixels;
@@ -159,8 +159,8 @@ public final class NebulaImages {
         return SLOT[slot].height;
     }
 
-    /** The slot's image mean colour (display values), or false while none is ready. */
-    public static boolean meanColour(int slot, float[] out) {
+    /** The slot's image mean color (display values), or false while none is ready. */
+    public static boolean meanColor(int slot, float[] out) {
         Slot s = SLOT[slot];
         if (s.texture() == 0) {
             return false;
@@ -332,12 +332,12 @@ public final class NebulaImages {
             return null;
         }
         Decoded image = new Decoded(decoded);
-        meanColour(image);
+        meanColor(image);
         return image;
     }
 
-    /** The mean colour of every 16th texel of every 16th row. */
-    private static void meanColour(Decoded image) {
+    /** The mean color of every 16th texel of every 16th row. */
+    private static void meanColor(Decoded image) {
         double r = 0, g = 0, b = 0;
         long n = 0;
         for (int y = 0; y < image.height; y += 16) {

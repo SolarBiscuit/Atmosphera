@@ -73,14 +73,14 @@ public final class AtmospheraConfig {
         config.section("air", "Air and fog", "The air (0.6.0 \"Air\"): biome fog, weather fog, dawn mist and distant haze. All on by default; "
                 + "while Atmospherics is installed it keeps the fog unless the overlap option below is off.");
         air = config.featureSwitch("enabled", true, "Atmosphera air",
-                "Fog coloured and thickened by the biomes around you (green-grey swamps, dusty deserts, cool taiga, "
+                "Fog colored and thickened by the biomes around you (green-gray swamps, dusty deserts, cool taiga, "
                         + "blue sea air), drawn in by rain, with mist at dawn, and a haze over distant terrain and LODs.");
         biomeFog = config.percent("biome_fog", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Biome fog",
-                "How strongly biomes colour and thicken the fog. 0% leaves the game's fog.");
+                "How strongly biomes color and thicken the fog. 0% leaves the game's fog.");
         haze = config.percent("haze", 1.0, 0.0, 3.0, ChangeTier.LIVE, "Distant haze",
                 "How hazy far terrain and LODs look. 0% turns the haze off.");
         weatherFog = config.toggle("weather_fog", true, ChangeTier.LIVE, "Weather fog",
-                "Rain and storms draw the fog in and grey it.");
+                "Rain and storms draw the fog in and gray it.");
         morningMist = config.toggle("morning_mist", true, ChangeTier.LIVE, "Dawn mist",
                 "Mist low over water and wet ground around sunrise, lifting as the sun climbs.");
 
@@ -105,9 +105,9 @@ public final class AtmospheraConfig {
                 "Atmosphera 0.12.1 changed what the sky brightness means; 2 marks this file as converted. Leave it as it is.");
         config.fileOnly(false);
         skySaturation = config.percent("saturation", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Sky saturation",
-                "How colourful the sky is. 0% is grey.");
+                "How colorful the sky is. 0% is gray.");
         horizonBlend = config.slider("horizon_blend", 6, 0, 20, 1, ChangeTier.LIVE, "Horizon haze",
-                "How far above the horizon (degrees) the sky fades into the fog colour, so distant terrain meets the "
+                "How far above the horizon (degrees) the sky fades into the fog color, so distant terrain meets the "
                         + "sky without a seam (biome fog from Atmospherics comes through).");
         packSunMoon = config.toggle("pack_sun_moon", true, ChangeTier.LIVE, "Resource pack sun and moon",
                 "Use the resource pack's sun and moon textures instead of Atmosphera's own sun and moon.");
@@ -166,7 +166,7 @@ public final class AtmospheraConfig {
         sunDogs = config.toggle("sun_dogs", true, ChangeTier.LIVE, "Sun dogs",
                 "Bright spots left and right of a low sun, on rare clear days (about 1 in 100).");
         circumzenithalArc = config.toggle("circumzenithal_arc", true, ChangeTier.LIVE, "Circumzenithal arc",
-                "A short rainbow-coloured arc high overhead, with the sun 5 to 31 degrees up, on a few clear days.");
+                "A short rainbow-colored arc high overhead, with the sun 5 to 31 degrees up, on a few clear days.");
         greenFlash = config.toggle("green_flash", true, ChangeTier.LIVE, "Green flash",
                 "The last sliver of the setting or rising sun flashes green, at about one sunset in ten.");
         rainbow = config.toggle("rainbow", true, ChangeTier.LIVE, "Rainbow",

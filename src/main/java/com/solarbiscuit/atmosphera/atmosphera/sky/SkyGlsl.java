@@ -9,7 +9,7 @@ package com.solarbiscuit.atmosphera.atmosphera.sky;
  *   <li>multiple scattering (32x32), by height and sun zenith, built once;</li>
  *   <li>sky view (192x108), by azimuth and elevation around the camera, refreshed as the sun moves.</li>
  * </ul>
- * Distances are in kilometres; the camera sits a little above the ground, higher when it climbs. Sunsets, the Belt of
+ * Distances are in kilometers; the camera sits a little above the ground, higher when it climbs. Sunsets, the Belt of
  * Venus and the Earth's shadow come out of the model itself.
  */
 final class SkyGlsl {
@@ -246,8 +246,8 @@ final class SkyGlsl {
             uniform sampler2D u_PackSun;
             uniform sampler2D u_PackMoon;
             // 0.10.0: up to three nebula images (NebulaImages slots) and, per nebula k, u_Neb[4k..4k+3]:
-            //   [0] xyz centre in the nebula frame, w 1/sin(radius); [1] x cone cosine, y turn, z strength, w radius;
-            //   [2] xy uv per unit of q, z fade-in, w the image's long side (0 = not ready); [3] rgb glow colour.
+            //   [0] xyz center in the nebula frame, w 1/sin(radius); [1] x cone cosine, y turn, z strength, w radius;
+            //   [2] xy uv per unit of q, z fade-in, w the image's long side (0 = not ready); [3] rgb glow color.
             uniform sampler2D u_Nebula0;
             uniform sampler2D u_Nebula1;
             uniform sampler2D u_Nebula2;
@@ -258,7 +258,7 @@ final class SkyGlsl {
             uniform sampler2D u_MoonMap;       // 0.12.0: NASA LRO near-side map (R8, longitude -90..90 across)
             uniform vec4 u_MoonInfo;           // 0.12.0: x the map's width in texels (0 while loading), y fade-in
             uniform sampler2D u_Photo;         // 0.14.0: the night sky style's photograph (RGB)
-            uniform vec4 u_PhotoV[4];          // 0.14.0: centre + 1/tan(half long side), long axis + aspect, sky colour + strength, x hide the Milky Way
+            uniform vec4 u_PhotoV[4];          // 0.14.0: center + 1/tan(half long side), long axis + aspect, sky color + strength, x hide the Milky Way
             uniform mat4 u_InvViewProj;
             uniform vec4 u_SkyCam;    // x camera radius (km), y sun cosine-zenith, z sun azimuth (radians), w exposure
             uniform vec4 u_Sun;       // xyz towards the sun (world), w angular radius (radians)
@@ -266,7 +266,7 @@ final class SkyGlsl {
             uniform vec4 u_MoonPhase; // x phase angle (0 full .. pi new), y brightness, z pack textures (1), w phase index
             uniform vec4 u_Stars;     // x brightness, y Milky Way, z/w cosine/sine of the celestial rotation
             uniform vec4 u_Look;      // x saturation, y horizon blend (radians), z rain, w thunder
-            uniform vec4 u_Fog;       // rgb fog colour (the game's, biome tinted), w pixel angle
+            uniform vec4 u_Fog;       // rgb fog color (the game's, biome tinted), w pixel angle
             uniform vec4 u_Look2;     // x airglow, y star amount, z 1 = golden sun (0.18.5: lib SkySource.goldenSun, Lumis's option)
             uniform vec4 u_Map;       // 0.4.0: x 1 = draw the sky-view map (lib SkyView layout), z 1 = sky events
             // 0.18.0: what rain leaves of the sun, moon, stars and everything among them. From light rain up (0.4) the sky is
@@ -280,14 +280,14 @@ final class SkyGlsl {
             // [0] x halo, y sun dogs, z circumzenithal arc, w green flash (strengths 0..1)
             // [1] x aurora, y noctilucent clouds, z zodiacal light, w meteor count
             // [2] nebula: x strength, y image index, z 1 / sin(radius), w cosine of its outer angle
-            // [3] nebula: xyz centre among the stars, w its turn on the sky (radians)
-            // [4] lunar eclipse, in moon radii: xy the shadow's centre, z its radius, w strength
+            // [3] nebula: xyz center among the stars, w its turn on the sky (radians)
+            // [4] lunar eclipse, in moon radii: xy the shadow's center, z its radius, w strength
             // [5] the halo's light: xyz towards the sun (or the moon by night), w its brightness
             // [6] x seconds, y the night's seed, z noctilucent upper limit (sine of the elevation), w pillar count
             // [7] xy the sun's horizontal direction, z the circumzenithal arc's elevation (radians)
             uniform vec4 u_Dog[2];       // sun dogs: xyz direction, w strength
             uniform vec4 u_Pillar[8];    // light pillars: xy horizontal direction, z 1 / width^2, w height falloff
-            uniform vec4 u_PillarCol[8]; // rgb colour times intensity
+            uniform vec4 u_PillarCol[8]; // rgb color times intensity
             uniform vec4 u_Meteor[8];    // two rows each: head xyz + brightness, tail xyz + width
             in vec2 v_Uv;
             out vec4 fragColor;
@@ -338,13 +338,13 @@ final class SkyGlsl {
                 if (u_PhotoV[2].w <= 0.0) {
                     return vec4(0.0);
                 }
-                vec3 centre = u_PhotoV[0].xyz;
-                float cz = dot(c, centre);
+                vec3 center = u_PhotoV[0].xyz;
+                float cz = dot(c, center);
                 if (cz < 0.25) {
                     return vec4(0.0);
                 }
                 vec3 axis = u_PhotoV[1].xyz;
-                vec2 q = vec2(dot(c, axis), dot(c, cross(centre, axis))) / cz * u_PhotoV[0].w;
+                vec2 q = vec2(dot(c, axis), dot(c, cross(center, axis))) / cz * u_PhotoV[0].w;
                 float ar = abs(u_PhotoV[1].w);
                 vec2 uv = u_PhotoV[1].w > 0.0 ? vec2(0.5 + 0.5 * q.x, 0.5 - 0.5 * q.y / ar)
                         : vec2(0.5 + 0.5 * q.y / ar, 0.5 - 0.5 * q.x);
@@ -373,9 +373,9 @@ final class SkyGlsl {
                 // 0.6.0: the star amount sets the share of cells holding a star; 0.12.0: 2.1% at 100% (the old 30%,
                 // the old 100% was too crowded), at most 25%.
                 if (h > 1.0 - min(0.021 * u_Look2.y * (1.0 + crowd), 0.25)) {
-                    vec3 centre = (cell + 0.5 + (vec3(sky_hash(cell + 1.7), sky_hash(cell + 3.1), sky_hash(cell + 5.3)) - 0.5) * 0.6) / 160.0;
+                    vec3 center = (cell + 0.5 + (vec3(sky_hash(cell + 1.7), sky_hash(cell + 3.1), sky_hash(cell + 5.3)) - 0.5) * 0.6) / 160.0;
                     // Squared angle from the chord (no acos): |a - b|^2 = 2 (1 - cos) ~ angle^2 for small angles.
-                    vec3 toStar = normalize(centre) - c;
+                    vec3 toStar = normalize(center) - c;
                     float ang2 = dot(toStar, toStar);
                     // Few bright stars, many faint ones.
                     float mag = pow(sky_hash(cell + 7.7), 8.0);
@@ -415,8 +415,8 @@ final class SkyGlsl {
             }
 
             // 0.9.0 "Omens": the Earth's shadow on the moon (d: disc coordinates in moon radii). Outside the shadow's edge the
-            // penumbra dims the disc; inside, the moon is lit only by the Earth's sunsets: copper red, darker at the centre.
-            // cover: how much of this pixel is moon (0.9.0: the umbra colour had a floor, so the transparent margin of a
+            // penumbra dims the disc; inside, the moon is lit only by the Earth's sunsets: copper red, darker at the center.
+            // cover: how much of this pixel is moon (0.9.0: the umbra color had a floor, so the transparent margin of a
             // resource pack's moon quad turned red, a red square round the moon).
             vec3 sky_eclipse(vec3 moonCol, vec2 d, float cover) {
                 if (u_Fx[4].w <= 0.0) {
@@ -468,7 +468,7 @@ final class SkyGlsl {
                     if (u_Fx[4].w <= 0.0) {
                         return packCol;
                     }
-                    // 0.10.0: the eclipse colours the disc only (its radius measured from the pack's texture), and the
+                    // 0.10.0: the eclipse colors the disc only (its radius measured from the pack's texture), and the
                     // pack's halo round it fades to a faint warm glow (it drew a red ring, and the Earth's shadow edge
                     // showed in it as a large circle). Any moon size: d is in moon radii.
                     float inside = 1.0 - smoothstep(u_PackDisc.x * 0.97, u_PackDisc.x * 1.03, length(d));
@@ -514,7 +514,7 @@ final class SkyGlsl {
                 return sky_eclipse(col * 1.1, d, 1.0) + glowCol * glow * u_MoonPhase.y * (1.0 - 0.67 * total);
             }
 
-            // The sun, in display values: disc and corona tinted by the sun's transmittance (normalised), so a
+            // The sun, in display values: disc and corona tinted by the sun's transmittance (normalized), so a
             // setting sun stays orange instead of tonemapping to white. The glow beside it is the model's Mie lobe.
             vec3 sky_sun(vec3 dir, vec3 sunT) {
                 vec3 disc = vec3(0.0);
@@ -588,7 +588,7 @@ final class SkyGlsl {
                     }
                 }
                 if (u_Fx[0].z > 0.0 && dir.y > 0.6) {
-                    // The circumzenithal arc: a quarter circle of pure colours round the zenith, on the sun's side, red towards
+                    // The circumzenithal arc: a quarter circle of pure colors round the zenith, on the sun's side, red towards
                     // the sun. u_Fx[7].z is its elevation for green; red lies lower, violet higher.
                     vec2 h = dir.xz / max(length(dir.xz), 1e-4);
                     float side = dot(h, u_Fx[7].xy);
@@ -659,10 +659,10 @@ final class SkyGlsl {
                     float m = smoothstep(0.1, 0.8, dot(hz, u_Fx[7].xy)) * band;
                     if (m > 0.01) {
                         vec2 p = dir.xz / (dir.y + 0.05) * 0.035 + vec2(u_Fx[6].y * 5.0, u_Fx[6].x * (100.0 / 259200.0));
-                        float fibres = textureLod(u_Noise, p, 0.0).r;
+                        float fibers = textureLod(u_Noise, p, 0.0).r;
                         float field = textureLod(u_Noise, p * 0.31 + 0.4, 0.0).a;
                         float ripple = 0.5 + 0.5 * sin(dot(p, vec2(210.0, 130.0)) + 6.0 * field);
-                        float n = smoothstep(0.35, 0.8, fibres * 0.75 + field * 0.5) * (0.55 + 0.45 * ripple);
+                        float n = smoothstep(0.35, 0.8, fibers * 0.75 + field * 0.5) * (0.55 + 0.45 * ripple);
                         add += vec3(0.55, 0.8, 1.0) * n * m * (0.32 * u_Fx[1].y);
                     }
                 }
@@ -723,7 +723,7 @@ final class SkyGlsl {
                 return img * (fade * b.z * s.z * 0.8);
             }
 
-            // 0.9.0: the nebula's glow, a broad haze of its mean colour (more saturated) reaching past the image.
+            // 0.9.0: the nebula's glow, a broad haze of its mean color (more saturated) reaching past the image.
             vec3 sky_nebulaGlow(vec3 c, int k) {
                 vec4 a = u_Neb[k * 4];
                 vec4 b = u_Neb[k * 4 + 1];
@@ -747,16 +747,16 @@ final class SkyGlsl {
                     dir = normalize(far.xyz / far.w);
                 }
                 vec3 fogC = u_Fog.rgb;
-                // 0.10.0: the horizon colour of this azimuth: half the fog colour, half the drawn sky just above the
+                // 0.10.0: the horizon color of this azimuth: half the fog color, half the drawn sky just above the
                 // horizon (the same as Atmosphera's terrain haze uses), so sky, distant terrain
-                // and the void below meet in one colour all round, orange towards a setting sun (the single fog colour
+                // and the void below meet in one color all round, orange towards a setting sun (the single fog color
                 // left a straight line where terrain met the sky at dawn and dusk).
                 float hzAz = sky_atan2(dir.z, dir.x) - u_SkyCam.z;
                 float hzLat = clamp((0.035 - u_Time.w) / 1.5707963, 0.0, 1.0);
                 vec3 hzLum = textureLod(u_SkyView, vec2(fract(hzAz / 6.2831853), 0.5 + 0.5 * sqrt(hzLat)), 0.0).rgb;
                 vec3 hzC = mix(fogC, pow(max(vec3(1.0) - exp(-hzLum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2)), 0.5);
                 if (dir.y <= 0.0) {
-                    // Below the horizon the sky carries on in the horizon colour (the user's Atmospherics "sky wall"),
+                    // Below the horizon the sky carries on in the horizon color (the user's Atmospherics "sky wall"),
                     // darkening only slowly towards the void, so there is no edge to see under a terrain silhouette.
                     float voidDark = mix(1.0, 0.75, smoothstep(0.0, -0.43, dir.y));
                     fragColor = vec4(hzC * voidDark, 1.0);
@@ -764,11 +764,11 @@ final class SkyGlsl {
                 }
                 vec3 sunT = sky_transmittance(u_SkyCam.x, u_Sun.y);
                 vec3 lum = sky_lut(dir);
-                // Rain and storms: a greyer, darker sky.
+                // Rain and storms: a grayer, darker sky.
                 float rain = u_Look.z;
                 lum = sky_saturate(lum, 1.0 - 0.6 * rain) * (1.0 - 0.35 * rain - 0.2 * u_Look.w);
                 // Linear light to the screen: exposure (raised in twilight, as eyes adapt), a soft shoulder, display
-                // gamma. Everything after this is in the game's display values (like the fog colour).
+                // gamma. Everything after this is in the game's display values (like the fog color).
                 vec3 col = pow(max(vec3(1.0) - exp(-lum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2));
                 if (!mapMode) {
                     col = max(col, sky_sun(dir, sunT) * sky_open());
@@ -794,7 +794,7 @@ final class SkyGlsl {
                 float night = 1.0 - smoothstep(-0.18, 0.02, u_Sun.y);
                 if (night > 0.001) {
                     // A uniform branch: by day none of this runs.
-                    // 0.14.0: a night sky style sets the sky's colour (its photo's edge colour), and lays its photo on it.
+                    // 0.14.0: a night sky style sets the sky's color (its photo's edge color), and lays its photo on it.
                     vec3 base = u_PhotoV[2].x + u_PhotoV[2].y + u_PhotoV[2].z > 0.0 ? u_PhotoV[2].rgb : vec3(0.010, 0.014, 0.030);
                     vec3 nightSky = base * (0.35 + 0.65 * u_MoonPhase.y);
                     float above = max(dir.y, 0.0);
@@ -844,7 +844,7 @@ final class SkyGlsl {
                     col += sky_moon(dir, night) * sky_open() * mix(0.3, 1.0, night);
                 }
                 col = sky_saturate(col, u_Look.x);
-                // The horizon fades into the horizon colour (0.10.0: per azimuth, see hzC), so distant terrain
+                // The horizon fades into the horizon color (0.10.0: per azimuth, see hzC), so distant terrain
                 // meets the sky without a seam. A smooth curve over the horizon blend angle.
                 float elev = dir.y;
                 float blend = 1.0 - smoothstep(0.0, max(u_Look.y, 1e-3), elev);
