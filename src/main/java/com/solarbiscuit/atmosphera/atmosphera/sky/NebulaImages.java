@@ -99,6 +99,10 @@ public final class NebulaImages {
             found.sort(Comparator.comparing((ResourceLocation id) -> !Atmosphera.MOD_ID.equals(id.getNamespace()))
                     .thenComparing(ResourceLocation::getNamespace).thenComparing(ResourceLocation::getPath));
             images = List.copyOf(found);
+            if (found.isEmpty() && !failedLogged) {
+                failedLogged = true;
+                Atmosphera.LOGGER.info("[Atmosphera] Atmosphera found no nebula images under {}", FOLDER);
+            }
         }
         return images;
     }
@@ -170,11 +174,7 @@ public final class NebulaImages {
         for (Slot s : SLOT) {
             s.release();
         }
-        images = null;
-        if (!failedLogged && count() == 0) {
-            failedLogged = true;
-            Atmosphera.LOGGER.info("[Atmosphera] Atmosphera found no nebula images under {}", FOLDER);
-        }
+        images = null; // 0.19.0: listed when next asked for; this listed all resource packs' files again, also at shutdown
     }
 
     /** One image: its decode, its strip upload and its texture. */
@@ -210,6 +210,10 @@ public final class NebulaImages {
                     freeTexture();
                 }
                 if (index < 0) {
+                    // 0.19.0: its nebula went while it was decoded: up to 48 MB stayed until the next nebula
+                    if (pending != null && pending.isDone()) {
+                        dropPending();
+                    }
                     return;
                 }
             }
@@ -247,7 +251,8 @@ public final class NebulaImages {
             int maxSide = detail.maxSide;
             pendingIndex = wantedIndex;
             pendingDetail = detail;
-            pending = CompletableFuture.supplyAsync(() -> decode(id, maxSide), Util.backgroundExecutor());
+            ResourceManager manager = Minecraft.getInstance().getResourceManager(); // asked here, on the render thread
+            pending = CompletableFuture.supplyAsync(() -> decode(manager, id, maxSide), Util.backgroundExecutor());
         }
 
         int texture() {
@@ -264,7 +269,7 @@ public final class NebulaImages {
         private void beginUpload(Decoded decoded, int index, Detail detail) {
             freeTexture();
             // 0.14.2: AtmospheraLib's image streaming (0.11.0).
-            texture = StreamedImage.allocate("Atmosphera nebula " + number, decoded.image, 9, GL11C.GL_RGB8, GL11C.GL_RGB);
+            texture = StreamedImage.allocate("Atmosphera nebula " + number, decoded.image, SkyPass.SCRATCH_UNIT, GL11C.GL_RGB8, GL11C.GL_RGB);
             width = decoded.width;
             height = decoded.height;
             // RGB8 is padded to four bytes a texel by most drivers; the mip chain adds a third.
@@ -278,7 +283,7 @@ public final class NebulaImages {
         private void uploadStrip() {
             Decoded image = uploading;
             // Image rows run top to bottom; the texture's v runs the same way here (the shader flips v).
-            uploadedRows += StreamedImage.uploadRows(texture, image.image, uploadedRows, ROWS_PER_FRAME, 9, GL11C.GL_RGB);
+            uploadedRows += StreamedImage.uploadRows(texture, image.image, uploadedRows, ROWS_PER_FRAME, SkyPass.SCRATCH_UNIT, GL11C.GL_RGB);
             if (uploadedRows >= image.height) {
                 System.arraycopy(image.mean, 0, mean, 0, 3);
                 image.free();
@@ -304,6 +309,11 @@ public final class NebulaImages {
 
         void release() {
             freeTexture();
+            dropPending();
+            wantedIndex = -1;
+        }
+
+        private void dropPending() {
             if (pending != null) {
                 pending.thenAccept(d -> {
                     if (d != null) {
@@ -312,12 +322,11 @@ public final class NebulaImages {
                 });
                 pending = null;
             }
-            wantedIndex = -1;
         }
     }
 
-    private static Decoded decode(ResourceLocation id, int maxSide) {
-        StreamedImage.Decoded decoded = StreamedImage.decode(Minecraft.getInstance().getResourceManager(), id, 3, maxSide,
+    private static Decoded decode(ResourceManager manager, ResourceLocation id, int maxSide) {
+        StreamedImage.Decoded decoded = StreamedImage.decode(manager, id, 3, maxSide,
                 Atmosphera.LOGGER, "nebula image");
         if (decoded == null) {
             return null;

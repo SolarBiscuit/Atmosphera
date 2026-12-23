@@ -7,5 +7,10 @@
   "tint": 0.25,
   "fog_distance": 1.0,
   "haze": 1.25,
-  "mist": 0.3
+  "mist": 0.3,
+  "storm": {
+    "fog_color": "#A08763",
+    "fog_distance": 0.55,
+    "haze": 2.0
+  }
 }

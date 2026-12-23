@@ -23,7 +23,6 @@ import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
-import org.lwjgl.system.MemoryStack;
 
 /**
  * Distant haze (0.6.0 "Air"): aerial perspective over the terrain, LOD terrain (NeoVoxy/Voxy in the scene depth,
@@ -117,7 +116,7 @@ public final class HazePass {
         int dh = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
         float lodFar = LodHost.farDistance(frame);
         GlStateSnapshot saved = GlStateSnapshot.save();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }

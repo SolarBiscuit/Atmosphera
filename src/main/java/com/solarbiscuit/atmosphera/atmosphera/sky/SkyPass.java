@@ -12,6 +12,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.world.SkySource;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
@@ -32,7 +33,6 @@ import org.lwjgl.opengl.GL12C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL20C;
 import org.lwjgl.opengl.GL30C;
-import org.lwjgl.system.MemoryStack;
 
 import java.nio.ByteBuffer;
 
@@ -58,6 +58,13 @@ public final class SkyPass {
     private static final ResourceLocation PACK_SUN = new ResourceLocation("textures/environment/sun.png");
     private static final ResourceLocation PACK_MOON = new ResourceLocation("textures/environment/moon_phases.png");
 
+    // 0.19.0: the lib's post-pass units (32 and up) for every input. Units 5 to 11 are vanilla's, whose binding cache had to be
+    // put right after each frame; 12 to 15 the scene copies and the terrain samplers.
+    private static final int U_TRANSMITTANCE = 0, U_TABLE = 1, U_NOISE = 2, U_SUN = 3, U_MOON = 4, U_NEBULA = 5, U_MOON_MAP = 8,
+            U_PHOTO = 9, USED = 10;
+    /** The unit the image loaders work on. */
+    static final int SCRATCH_UNIT = PostUnits.LAST;
+
     private static AtmosFeature feature;
     private static int transmittanceProgram;
     private static int multiScatterProgram;
@@ -73,6 +80,13 @@ public final class SkyPass {
     private static int skyView;
     private static int fbo;
     private static boolean staticLuts;
+    /** 0.19.0: the sky-view table is attached to {@link #fbo} and was checked; it is the only one drawn again. */
+    private static boolean viewAttached;
+    private static final float[] NO_EVENTS = new float[32];
+    /** 0.19.0: when the sky was last drawn, and how long its images are kept after that (the Nether, the End). */
+    private static long drawnNanos;
+    private static final long KEEP_NANOS = 60_000_000_000L;
+    private static boolean imagesFreed;
     private static float lutSun = Float.NaN;
     private static float lutRadius = Float.NaN;
 
@@ -133,10 +147,20 @@ public final class SkyPass {
         // next drawn frame builds them again. Kept in the Nether and End (the feature stays on there).
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
                 (net.minecraftforge.event.TickEvent.RenderTickEvent e) -> {
-                    if (e.phase == net.minecraftforge.event.TickEvent.Phase.START && (skyProgram != 0 || skyMap != 0)
-                            && (!feature.isActive() || Minecraft.getInstance().level == null)) {
+                    if (e.phase != net.minecraftforge.event.TickEvent.Phase.START || skyProgram == 0 && skyMap == 0
+                            || AtmosClient.stopped()) {
+                        return;
+                    }
+                    if (!feature.isActive() || Minecraft.getInstance().level == null) {
                         release();
                         Atmosphera.LOGGER.info("[Atmosphera] sky off: its textures were freed");
+                    } else if (!imagesFreed && System.nanoTime() - drawnNanos > KEEP_NANOS) {
+                        // 0.19.0: up to 200 MB of photos for a sky that is not there; the small tables stay
+                        imagesFreed = true;
+                        NebulaImages.release();
+                        MoonMap.release();
+                        NightSky.release();
+                        Atmosphera.LOGGER.info("[Atmosphera] no sky for a minute: its images were freed");
                     }
                 });
         // 0.7.0: rainbows are drawn over the far terrain, in a pass of their own at the cloud stage.
@@ -253,17 +277,21 @@ public final class SkyPass {
                  com.mojang.blaze3d.platform.NativeImage img = com.mojang.blaze3d.platform.NativeImage.read(in)) {
                 int cw = img.getWidth() / 4;
                 int ch = img.getHeight() / 2;
+                if (cw < 1 || ch < 1) {
+                    return packDisc; // 0.19.0 (ATMOS-008): no eight cells in it
+                }
+                int step = Math.max(1, Math.max(cw, ch) / 256); // a 4K pack: every 4th texel, on the render thread
                 float peak = 0f;
-                for (int y = 0; y < ch; y++) {
-                    for (int x = 0; x < cw; x++) {
+                for (int y = 0; y < ch; y += step) {
+                    for (int x = 0; x < cw; x += step) {
                         peak = Math.max(peak, texel(img.getPixelRGBA(x, y)));
                     }
                 }
                 double cx = (cw - 1) / 2.0;
                 double cy = (ch - 1) / 2.0;
                 double far = 0.0;
-                for (int y = 0; y < ch; y++) {
-                    for (int x = 0; x < cw; x++) {
+                for (int y = 0; y < ch; y += step) {
+                    for (int x = 0; x < cw; x += step) {
                         if (peak > 0f && texel(img.getPixelRGBA(x, y)) >= 0.5f * peak) {
                             far = Math.max(far, Math.hypot(x - cx, y - cy) + 0.5);
                         }
@@ -310,7 +338,7 @@ public final class SkyPass {
         float night = 1f - smoothstep(-0.18f, 0.02f, sunY);
         float moon = 0.35f + 0.65f * moonBrightness;
         for (int c = 0; c < 3; c++) {
-            float lum = (grey + (TMP[c] - grey) * wet) * dim;
+            float lum = Math.max(0f, (grey + (TMP[c] - grey) * wet) * dim);
             rgb[c] = (float) Math.pow(1.0 - Math.exp(-lum * exposure), 1.0 / 2.2) + NIGHT_SKY[c] * moon * 0.6f * night;
         }
         float sat = AtmospheraConfig.skySaturation.get().floatValue();
@@ -369,8 +397,14 @@ public final class SkyPass {
         moonBrightness = (eclipse ? 1f : level.getMoonBrightness()) * SkyEvents.moonLightScale();
         long frame = AtmosClient.frame();
         FrameUniforms.update(frame);
+        boolean pack = AtmospheraConfig.packSunMoon.get();
+        // 0.19.0: before any raw GL: the first use loads the file, through vanilla's own state cache
+        int packSun = pack ? mc.getTextureManager().getTexture(PACK_SUN).getId() : 0;
+        int packMoon = pack ? mc.getTextureManager().getTexture(PACK_MOON).getId() : 0;
+        drawnNanos = System.nanoTime();
+        imagesFreed = false;
         GlStateSnapshot saved = GlStateSnapshot.save();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try {
             GL11C.glDisable(GL11C.GL_BLEND);
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
             GL11C.glDepthMask(false);
@@ -380,15 +414,18 @@ public final class SkyPass {
             float sunY = SunSource.dirY();
             float radius = (float) (SkyModel.RG + SkyModel.TABLE_HEIGHT + Math.max(0.0, ctx.camera().y - 63.0) / 1000.0);
             if (Float.isNaN(lutSun) || Math.abs(sunY - lutSun) > 0.001f || Math.abs(radius - lutRadius) > 0.02f) {
-                if (!drawLut(skyView, VIEW_W, VIEW_H)) {
+                if (!viewAttached && !drawLut(skyView, VIEW_W, VIEW_H)) {
                     return;
                 }
+                viewAttached = true;
+                GlCalls.bindFramebuffer(GL30C.GL_FRAMEBUFFER, fbo);
+                GL11C.glViewport(0, 0, VIEW_W, VIEW_H);
                 GpuTimers.begin("atmosphera_sky_lut");
-                bind(13, transmittance);
-                bind(14, multiScatter);
+                bind(U_TRANSMITTANCE, transmittance);
+                bind(U_TABLE, multiScatter);
                 GlCalls.useProgram(skyViewProgram);
-                GL20C.glUniform1i(viewU[0], 13);
-                GL20C.glUniform1i(viewU[1], 14);
+                GL20C.glUniform1i(viewU[0], PostUnits.unit(U_TRANSMITTANCE));
+                GL20C.glUniform1i(viewU[1], PostUnits.unit(U_TABLE));
                 GL20C.glUniform4f(viewU[2], radius, sunY, 0f, 0f);
                 GlslPrograms.drawFullscreen();
                 GpuTimers.end("atmosphera_sky_lut");
@@ -399,24 +436,27 @@ public final class SkyPass {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }
-            boolean pack = AtmospheraConfig.packSunMoon.get();
-            bind(13, transmittance);
-            bind(14, skyView);
-            bind(15, SkyNoise.texture());
-            bind(11, pack ? mc.getTextureManager().getTexture(PACK_SUN).getId() : 0);
-            bind(10, pack ? mc.getTextureManager().getTexture(PACK_MOON).getId() : 0);
+            bind(U_TRANSMITTANCE, transmittance);
+            bind(U_TABLE, skyView);
+            bind(U_NOISE, SkyNoise.texture());
+            bind(U_SUN, packSun);
+            bind(U_MOON, packMoon);
             // 0.9.0: the night's nebula images (decoded and uploaded over a few frames; 0 until ready); 0.10.0: up to
-            // three, on units 6-8.
+            // three.
             for (int k = 0; k < NebulaImages.SLOTS; k++) {
                 NEB_WANTED[k] = k < SkyEvents.nebulaCount ? SkyEvents.NEB_IMAGE[k] : -1;
             }
             NebulaImages.update(NEB_WANTED);
-            // 0.12.0: the moon's surface map (unit 9, after the loaders that use 9 as scratch).
-            MoonMap.update();
-            bind(9, pack ? 0 : MoonMap.texture());
-            // 0.14.0: the night sky's photo on unit 5.
+            // 0.12.0: the moon's surface map; 0.19.0: not loaded for the resource pack's moon, which does not use it.
+            if (pack) {
+                MoonMap.release();
+            } else {
+                MoonMap.update();
+            }
+            bind(U_MOON_MAP, pack ? 0 : MoonMap.texture());
+            // 0.14.0: the night sky's photo.
             NightSky.update(level);
-            bind(5, NightSky.texture());
+            bind(U_PHOTO, NightSky.texture());
             NightSky.uniforms(PHOTO_U);
             int shown = 0;
             java.util.Arrays.fill(NEB_U, 0f);
@@ -424,9 +464,11 @@ public final class SkyPass {
             float turnSin = (float) Math.sin(SkyEvents.nebulaTurn);
             for (int k = 0; k < NebulaImages.SLOTS; k++) {
                 int tex = k < SkyEvents.nebulaCount ? NebulaImages.texture(k) : 0;
-                bind(6 + k, tex);
+                bind(U_NEBULA + k, tex);
                 NEB_VIS[k] = 0f;
-                if (tex == 0) {
+                float w = NebulaImages.width(k);
+                float h = NebulaImages.height(k);
+                if (tex == 0 || w <= 0f || h <= 0f) {
                     continue;
                 }
                 float[] n = SkyEvents.NEB;
@@ -444,8 +486,6 @@ public final class SkyPass {
                 NEB_U[u0 + 6] = n[o + 6] * NEB_VIS[k];
                 NEB_U[u0 + 7] = n[o + 7];
                 // uv = 0.5 + q * scale: the long side spans the nebula's radius (q = +-1); v runs down the image.
-                float w = NebulaImages.width(k);
-                float h = NebulaImages.height(k);
                 NEB_U[u0 + 8] = w >= h ? 0.5f : 0.5f * h / w;
                 NEB_U[u0 + 9] = -(w >= h ? 0.5f * w / h : 0.5f);
                 NEB_U[u0 + 10] = NebulaImages.fade(k);
@@ -463,16 +503,16 @@ public final class SkyPass {
             // 0.16.8 (PF-ATM-2): sampler units once per compiled program (the locations array is new per compile)
             if (skySamplersFor != u) {
                 skySamplersFor = u;
-                GL20C.glUniform1i(u[0], 13);
-                GL20C.glUniform1i(u[1], 14);
-                GL20C.glUniform1i(u[2], 15);
-                GL20C.glUniform1i(u[3], 11);
-                GL20C.glUniform1i(u[4], 10);
-                GL20C.glUniform1i(u[21], 6);
-                GL20C.glUniform1i(u[22], 7);
-                GL20C.glUniform1i(u[23], 8);
-                GL20C.glUniform1i(u[28], 9);
-                GL20C.glUniform1i(u[30], 5);
+                GL20C.glUniform1i(u[0], PostUnits.unit(U_TRANSMITTANCE));
+                GL20C.glUniform1i(u[1], PostUnits.unit(U_TABLE));
+                GL20C.glUniform1i(u[2], PostUnits.unit(U_NOISE));
+                GL20C.glUniform1i(u[3], PostUnits.unit(U_SUN));
+                GL20C.glUniform1i(u[4], PostUnits.unit(U_MOON));
+                GL20C.glUniform1i(u[21], PostUnits.unit(U_NEBULA));
+                GL20C.glUniform1i(u[22], PostUnits.unit(U_NEBULA + 1));
+                GL20C.glUniform1i(u[23], PostUnits.unit(U_NEBULA + 2));
+                GL20C.glUniform1i(u[28], PostUnits.unit(U_MOON_MAP));
+                GL20C.glUniform1i(u[30], PostUnits.unit(U_PHOTO));
             }
             GL20C.glUniform4f(u[29], pack ? 0f : MoonMap.width(), MoonMap.fade(), 0f, 0f);
             GL20C.glUniform4fv(u[31], PHOTO_U);
@@ -525,7 +565,7 @@ public final class SkyPass {
                 eventsUploaded = true;
             } else if (eventsUploaded) {
                 // Once, when the last one has faded: clear the block (the moon reads the eclipse row every frame).
-                GL20C.glUniform4fv(u[16], stack.callocFloat(32));
+                GL20C.glUniform4fv(u[16], NO_EVENTS);
                 eventsUploaded = false;
             }
             GpuTimers.begin("atmosphera_sky_draw");
@@ -551,12 +591,8 @@ public final class SkyPass {
             }
             drawnFrame = frame;
         } finally {
-            // 0.17.18: unit 5 too (the night photo stayed on it), and on the units vanilla's GlStateManager tracks (0-11)
-            // what it believes is there: with 0 left, it skipped the bind of a texture it thought was still bound.
-            for (int unit = 5; unit <= 15; unit++) {
-                GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
-                GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, unit < 12
-                        ? Math.max(0, com.solarbiscuit.atmosphera.lib.gpu.GlStateCache.cachedTexture2D(unit)) : 0);
+            for (int slot = 0; slot < USED; slot++) {
+                bind(slot, 0);
             }
             saved.restore();
         }
@@ -594,8 +630,9 @@ public final class SkyPass {
         skyMapFrame = -1;
     }
 
-    private static void bind(int unit, int texture) {
-        GL13C.glActiveTexture(GL13C.GL_TEXTURE0 + unit);
+    /** Binds a texture on post-pass slot {@code slot}. */
+    private static void bind(int slot, int texture) {
+        GL13C.glActiveTexture(PostUnits.texture(slot));
         GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
@@ -609,9 +646,9 @@ public final class SkyPass {
         if (!drawLut(multiScatter, MS_SIZE, MS_SIZE)) {
             return false;
         }
-        bind(13, transmittance);
+        bind(U_TRANSMITTANCE, transmittance);
         GlCalls.useProgram(multiScatterProgram);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(multiScatterProgram, "u_Transmittance"), 13);
+        GL20C.glUniform1i(GL20C.glGetUniformLocation(multiScatterProgram, "u_Transmittance"), PostUnits.unit(U_TRANSMITTANCE));
         GlslPrograms.drawFullscreen();
         staticLuts = true;
         return true;
@@ -632,16 +669,13 @@ public final class SkyPass {
 
     private static int lut(String name, int w, int h, boolean wrapS) {
         int id = GpuResources.texture(name);
-        int previousUnit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
-        GL13C.glActiveTexture(GL13C.GL_TEXTURE15);
-        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, id);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, wrapS ? GL11C.GL_REPEAT : GL12C.GL_CLAMP_TO_EDGE);
-        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
-        GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, w, h, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT, (ByteBuffer) null);
-        GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-        GL13C.glActiveTexture(previousUnit);
+        com.solarbiscuit.atmosphera.lib.gpu.Textures.with2D(SCRATCH_UNIT, id, () -> {
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, wrapS ? GL11C.GL_REPEAT : GL12C.GL_CLAMP_TO_EDGE);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL12C.GL_CLAMP_TO_EDGE);
+            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RGBA16F, w, h, 0, GL11C.GL_RGBA, GL11C.GL_FLOAT, (ByteBuffer) null);
+        });
         GpuResources.textureBytes(id, (long) w * h * 8);
         return id;
     }
@@ -671,6 +705,7 @@ public final class SkyPass {
         skyView = lut("Atmosphera sky view", VIEW_W, VIEW_H, true);
         fbo = GpuResources.framebuffer("Atmosphera sky look-up tables");
         staticLuts = false;
+        viewAttached = false;
         lutSun = Float.NaN;
         return true;
     }
@@ -700,6 +735,7 @@ public final class SkyPass {
             fbo = 0;
         }
         staticLuts = false;
+        viewAttached = false;
         lutSun = Float.NaN;
         // 0.15.1: the shader reload tries again (compile() sets the flag after its own release).
         compileFailed = false;

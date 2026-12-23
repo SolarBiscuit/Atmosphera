@@ -6,10 +6,11 @@ import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.mix;
 import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.unit;
 
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
+import com.solarbiscuit.atmosphera.lib.util.AtmosJson;
+import com.solarbiscuit.atmosphera.lib.util.JsonPresets;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -17,21 +18,11 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
-import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL12C;
-import org.lwjgl.opengl.GL13C;
-import org.lwjgl.opengl.GL30C;
-import org.lwjgl.stb.STBImage;
-import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
@@ -79,6 +70,10 @@ public final class NightSky {
             Style.FROST, Style.ELECTRIC_BLUE, Style.ARCH, Style.EMBER};
     private static final int ROWS_PER_FRAME = 128;
     private static final Meta[] META = new Meta[PHOTOS.length];
+    /** 0.19.0 (ATMOS-005): photos that could not be decoded; their nights are classic, and the other nights stay as they were. */
+    private static final boolean[] FAILED = new boolean[PHOTOS.length];
+    /** 0.19.0: the photo starts to load when the sun is this low (sine, about 14 degrees): some 50 s before it can show. */
+    private static final float LOAD_BELOW = 0.25f;
     private static volatile boolean metaLoaded;
 
     private static int texture;
@@ -98,11 +93,13 @@ public final class NightSky {
     private static long periodStart;
     private static int periodLength;
     private static int periodNumber;
+    /** Later than any night, so the period is looked up again (Long.MIN_VALUE until 0.19.0: never earlier than a night). */
+    private static final long UNKNOWN_NIGHT = Long.MAX_VALUE;
     /** Cache of the period walk: the period containing night {@code cacheNight}. */
-    private static long cacheNight = Long.MIN_VALUE;
+    private static long cacheNight = UNKNOWN_NIGHT;
     private static long cacheSeed;
     /** The patch's placement on the sky dome (world frame) for the current period: centre, long axis. */
-    private static final float[] CENTRE = new float[3];
+    private static final float[] CENTER = new float[3];
     private static final float[] AXIS = new float[3];
 
     private NightSky() {
@@ -127,7 +124,7 @@ public final class NightSky {
             Decoded decoded = pending.getNow(null);
             pending = null;
             if (decoded == null) {
-                META[pendingIndex] = null;
+                FAILED[pendingIndex] = true;
                 return;
             }
             if (pendingIndex != want || pendingDetail != detail) {
@@ -140,11 +137,21 @@ public final class NightSky {
         if (want < 0 || META[want] == null || (texture != 0 && loadedIndex == want && loadedDetail == detail)) {
             return;
         }
+        if (!loadNow(com.solarbiscuit.atmosphera.lib.world.SunSource.dirY())) {
+            return; // it took up to 90 MB of video memory from the first morning on
+        }
         pendingIndex = want;
         pendingDetail = detail;
         ResourceLocation image = META[want].image();
         int maxSide = detail.maxSide;
-        pending = CompletableFuture.supplyAsync(() -> decode(image, maxSide), Util.backgroundExecutor());
+        ResourceManager manager = Minecraft.getInstance().getResourceManager(); // asked here, on the render thread
+        pending = CompletableFuture.supplyAsync(() -> StreamedImage.decode(manager, image, 3, maxSide, Atmosphera.LOGGER,
+                "night sky photo"), Util.backgroundExecutor());
+    }
+
+    /** Whether a photo that is not there yet is worth loading. One that is there stays, day and night. */
+    static boolean loadNow(float sunY) {
+        return !(sunY > LOAD_BELOW);
     }
 
     // ------------------------------------------------------------------ the style of the night
@@ -153,20 +160,25 @@ public final class NightSky {
         if (!AtmospheraConfig.nightStyles.get()) {
             return -1;
         }
-        Style forced = AtmospheraConfig.nightStyle.get();
+        return choose(AtmospheraConfig.nightStyle.get(), dimHash(level), level.getDayTime());
+    }
+
+    /** The photo for a style option, a dimension and a day time (index into PHOTOS, -1 classic), and its place in the sky. */
+    static int choose(Style forced, int dimension, long dayTime) {
         if (forced == Style.CLASSIC) {
             return -1;
         }
         if (forced != Style.AUTO) {
             for (int i = 0; i < PHOTOS.length; i++) {
                 if (PHOTOS[i] == forced) {
-                    placeFor(level, 0);
-                    return META[i] != null ? i : -1;
+                    placeFor(dimension, 0);
+                    cacheNight = UNKNOWN_NIGHT; // 0.19.0: back on AUTO, the night's own photo stood where the forced one had been
+                    return shown(i);
                 }
             }
         }
-        long night = nightIndex(level.getDayTime());
-        long seed = dimHash(level) * 0x9E3779B97F4A7C15L ^ 0x6E69676874L;
+        long night = nightIndex(dayTime);
+        long seed = dimension * 0x9E3779B97F4A7C15L ^ 0x6E69676874L;
         if (seed != cacheSeed || night < cacheNight || night >= periodStart + periodLength) {
             findPeriod(seed, night, PERIOD);
             periodStart = PERIOD[0];
@@ -174,13 +186,17 @@ public final class NightSky {
             periodNumber = (int) PERIOD[2];
             cacheSeed = seed;
             cacheNight = night;
-            placeFor(level, periodNumber);
+            placeFor(dimension, periodNumber);
         }
         int raw = weighted(seed, periodNumber);
         if (periodNumber > 0 && raw == weighted(seed, periodNumber - 1)) {
             raw = (raw + 1) % PHOTOS.length;
         }
-        return META[raw] != null ? raw : -1;
+        return shown(raw);
+    }
+
+    private static int shown(int i) {
+        return META[i] != null && !FAILED[i] ? i : -1;
     }
 
     /**
@@ -240,32 +256,32 @@ public final class NightSky {
      * bottom, where the horizon was cut away, towards the horizon). The same hash for every player. Uses the loaded
      * photo's shape (landscape or portrait); {@link #uniforms} places it again once the photo is in.
      */
-    private static void placeFor(ClientLevel level, int k) {
-        long h = mix(dimHash(level) * 31L + k * 0xD6E8FEB86659FD93L);
+    private static void placeFor(int dimension, int k) {
+        long h = mix(dimension * 31L + k * 0xD6E8FEB86659FD93L);
         double bearing = 2.0 * Math.PI * unit(h);
         double elevation = Math.toRadians(40 + 15 * unit(mix(h + 1)));
         double ce = Math.cos(elevation);
-        CENTRE[0] = (float) (ce * Math.sin(bearing));
-        CENTRE[1] = (float) Math.sin(elevation);
-        CENTRE[2] = (float) (ce * Math.cos(bearing));
+        CENTER[0] = (float) (ce * Math.sin(bearing));
+        CENTER[1] = (float) Math.sin(elevation);
+        CENTER[2] = (float) (ce * Math.cos(bearing));
         orient();
     }
 
     /** The long axis for the photo's shape: upright, its top towards the zenith (0.17.2). */
     private static void orient() {
         // "Up" on the photo: the zenith in the tangent plane at the centre.
-        double ux = -CENTRE[0] * CENTRE[1];
-        double uy = 1.0 - CENTRE[1] * CENTRE[1];
-        double uz = -CENTRE[2] * CENTRE[1];
+        double ux = -CENTER[0] * CENTER[1];
+        double uy = 1.0 - CENTER[1] * CENTER[1];
+        double uz = -CENTER[2] * CENTER[1];
         double ul = Math.sqrt(ux * ux + uy * uy + uz * uz);
         ux /= ul;
         uy /= ul;
         uz /= ul;
         if (width >= height) {
             // Landscape: the long axis is horizontal (up x centre), so that centre x axis, the photo's top, is up.
-            AXIS[0] = (float) (uy * CENTRE[2] - uz * CENTRE[1]);
-            AXIS[1] = (float) (uz * CENTRE[0] - ux * CENTRE[2]);
-            AXIS[2] = (float) (ux * CENTRE[1] - uy * CENTRE[0]);
+            AXIS[0] = (float) (uy * CENTER[2] - uz * CENTER[1]);
+            AXIS[1] = (float) (uz * CENTER[0] - ux * CENTER[2]);
+            AXIS[2] = (float) (ux * CENTER[1] - uy * CENTER[0]);
         } else {
             // Portrait: the long axis is the photo's height, pointing to its top.
             AXIS[0] = (float) ux;
@@ -314,9 +330,9 @@ public final class NightSky {
             return;
         }
         float fade = Math.min(1f, (System.nanoTime() - readyNanos) / 2e9f);
-        out[0] = CENTRE[0];
-        out[1] = CENTRE[1];
-        out[2] = CENTRE[2];
+        out[0] = CENTER[0];
+        out[1] = CENTER[1];
+        out[2] = CENTER[2];
         // Larger than the lens saw: the soft edge takes the outer part. 0.17.2 (AR-13): 1.55 times (was 1.3).
         out[3] = (float) (1.0 / Math.tan(Math.toRadians(Math.min(150.0, m.fov() * 1.55) * 0.5)));
         orient();
@@ -352,30 +368,34 @@ public final class NightSky {
         for (int i = 0; i < PHOTOS.length; i++) {
             ResourceLocation id = new ResourceLocation(Atmosphera.MOD_ID, "night_styles/" + PHOTOS[i].id + ".json");
             META[i] = null;
+            FAILED[i] = false;
             try {
                 Resource resource = manager.getResource(id).orElse(null);
                 if (resource == null) {
                     continue;
                 }
-                JsonObject o;
-                try (InputStream in = resource.open()) {
-                    o = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-                }
-                var tint = o.getAsJsonArray("tint");
-                META[i] = new Meta(PHOTOS[i].id, new ResourceLocation(o.get("image").getAsString()), o.get("fov").getAsFloat(),
-                        new float[]{tint.get(0).getAsFloat(), tint.get(1).getAsFloat(), tint.get(2).getAsFloat()},
-                        o.get("exposure").getAsFloat(), o.get("milky_way").getAsBoolean(),
-                        o.has("weight") ? o.get("weight").getAsFloat() : 1f);
+                META[i] = parse(PHOTOS[i].id, AtmosJson.read(resource));
             } catch (Exception e) {
                 Atmosphera.LOGGER.warn("[Atmosphera] Night sky style {} is unreadable: {}", id, e.toString());
             }
         }
     }
 
+    /** 0.19.0 (ATMOS-005): in range whatever a pack writes (a field of view of 0 gave infinity, a negative weight no photo). */
+    private static Meta parse(String id, JsonObject o) {
+        float[] tint = new float[3];
+        if (!AtmosJson.floats(o, "tint", 0f, 4f, tint)) {
+            throw new IllegalArgumentException("\"tint\" is not three numbers");
+        }
+        return new Meta(id, new ResourceLocation(o.get("image").getAsString()), JsonPresets.f(o, "fov", 90f, 5f, 170f), tint,
+                JsonPresets.f(o, "exposure", 1f, 0f, 16f), o.has("milky_way") && o.get("milky_way").getAsBoolean(),
+                JsonPresets.f(o, "weight", 1f, 0f, 1000f));
+    }
+
     private static void beginUpload(Decoded decoded, int index, Detail detail) {
         freeTexture();
         // 0.14.2: AtmospheraLib's image streaming (0.11.0).
-        texture = StreamedImage.allocate("Atmosphera night sky photo", decoded, 9, GL11C.GL_RGB8, GL11C.GL_RGB);
+        texture = StreamedImage.allocate("Atmosphera night sky photo", decoded, SkyPass.SCRATCH_UNIT, GL11C.GL_RGB8, GL11C.GL_RGB);
         // RGB8 is padded to four bytes a texel by most drivers; the mip chain adds a third.
         GpuResources.textureBytes(texture, (long) decoded.width * decoded.height * 4 * 4 / 3);
         width = decoded.width;
@@ -388,7 +408,7 @@ public final class NightSky {
 
     private static void uploadStrip() {
         Decoded image = uploading;
-        uploadedRows += StreamedImage.uploadRows(texture, image, uploadedRows, ROWS_PER_FRAME, 9, GL11C.GL_RGB);
+        uploadedRows += StreamedImage.uploadRows(texture, image, uploadedRows, ROWS_PER_FRAME, SkyPass.SCRATCH_UNIT, GL11C.GL_RGB);
         if (uploadedRows >= image.height) {
             image.free();
             uploading = null;
@@ -396,11 +416,6 @@ public final class NightSky {
             Atmosphera.LOGGER.info("[Atmosphera] Night sky {} ready ({}x{}, {})", PHOTOS[loadedIndex].id, width, height,
                     loadedDetail);
         }
-    }
-
-    private static Decoded decode(ResourceLocation id, int maxSide) {
-        return StreamedImage.decode(Minecraft.getInstance().getResourceManager(), id, 3, maxSide, Atmosphera.LOGGER,
-                "night sky photo");
     }
 
     private static void freeTexture() {
@@ -428,7 +443,7 @@ public final class NightSky {
         }
         freeTexture();
         metaLoaded = false;
-        cacheNight = Long.MIN_VALUE;
+        cacheNight = UNKNOWN_NIGHT;
     }
 
     /** Reloads the styles with the resource packs (a pack may replace them). */

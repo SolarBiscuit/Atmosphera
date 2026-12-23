@@ -1,0 +1,17 @@
+{
+  "biomes": [
+    "biomesoplenty:wasteland",
+    "biomesoplenty:wasteland_steppe"
+  ],
+  "priority": 16,
+  "fog_color": "#C9B08A",
+  "tint": 0.3,
+  "fog_distance": 0.95,
+  "haze": 1.4,
+  "mist": 0.1,
+  "storm": {
+    "fog_color": "#9A7F5A",
+    "fog_distance": 0.5,
+    "haze": 2.2
+  }
+}

@@ -94,7 +94,9 @@ public final class MoonMap {
         }
         pendingDetail = detail;
         int maxSide = detail.maxSide;
-        pending = CompletableFuture.supplyAsync(() -> decode(maxSide), Util.backgroundExecutor());
+        ResourceManager manager = Minecraft.getInstance().getResourceManager(); // asked here, on the render thread
+        pending = CompletableFuture.supplyAsync(() -> StreamedImage.decode(manager, ID, 1, maxSide, Atmosphera.LOGGER, "moon map"),
+                Util.backgroundExecutor());
     }
 
     /** The texture, or 0 while loading. */
@@ -118,7 +120,7 @@ public final class MoonMap {
     private static void beginUpload(Decoded decoded, Detail detail) {
         freeTexture();
         // 0.14.2: AtmospheraLib's image streaming (0.11.0).
-        texture = StreamedImage.allocate("Atmosphera moon map", decoded, 9, GL30C.GL_R8, GL11C.GL_RED);
+        texture = StreamedImage.allocate("Atmosphera moon map", decoded, SkyPass.SCRATCH_UNIT, GL30C.GL_R8, GL11C.GL_RED);
         width = decoded.width;
         uploading = decoded;
         uploadedRows = 0;
@@ -128,18 +130,13 @@ public final class MoonMap {
     private static void uploadStrip() {
         Decoded image = uploading;
         // Image rows run top (north) to bottom; the shader's v runs the same way.
-        uploadedRows += StreamedImage.uploadRows(texture, image, uploadedRows, ROWS_PER_FRAME, 9, GL11C.GL_RED);
+        uploadedRows += StreamedImage.uploadRows(texture, image, uploadedRows, ROWS_PER_FRAME, SkyPass.SCRATCH_UNIT, GL11C.GL_RED);
         if (uploadedRows >= image.height) {
             image.free();
             uploading = null;
             readyNanos = System.nanoTime();
             Atmosphera.LOGGER.info("[Atmosphera] Moon map ready ({}x{}, {})", image.width, image.height, loadedDetail);
         }
-    }
-
-    private static Decoded decode(int maxSide) {
-        return StreamedImage.decode(Minecraft.getInstance().getResourceManager(), ID, 1, maxSide, Atmosphera.LOGGER,
-                "moon map");
     }
 
     private static void freeTexture() {

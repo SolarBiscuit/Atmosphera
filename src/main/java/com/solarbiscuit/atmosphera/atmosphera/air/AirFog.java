@@ -1,11 +1,14 @@
 package com.solarbiscuit.atmosphera.atmosphera.air;
 
+import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.clamp01;
 import static com.solarbiscuit.atmosphera.lib.util.AtmosMath.smoothstep;
 
 import com.mojang.blaze3d.shaders.FogShape;
+import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
+import com.solarbiscuit.atmosphera.lib.world.SandSignal;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import net.minecraft.client.Camera;
@@ -94,12 +97,12 @@ public final class AirFog {
         return feature;
     }
 
-    /** The eased haze scale of the biomes around (1 neutral), for the haze pass. */
     /** The dawn mist around the camera now, 0..1. */
     public static float mistNow() {
         return mistNow;
     }
 
+    /** The eased haze scale of the biomes around (1 neutral), for the haze pass. */
     static float hazeScale() {
         return haze;
     }
@@ -114,7 +117,12 @@ public final class AirFog {
     public static void forgetLevel() {
         lastBiome = null;
         nextSample = 0;
+        arrived = true;
+        mistNow = 0f;
     }
+
+    /** 0.19.0 (ATMOS-006): the next sample is a new world's first: taken at once, not eased from the last world's air. */
+    private static boolean arrived = true;
 
     /**
      * Samples the biomes around the camera (four times a second) and eases the state. Called from the colour event.
@@ -123,7 +131,7 @@ public final class AirFog {
      */
     private static void update(ClientLevel level, Camera camera) {
         long now = System.nanoTime();
-        if (now - nextSample >= 0) {
+        if (arrived || now - nextSample >= 0) {
             nextSample = now + 250_000_000L;
             float r = 0f, g = 0f, b = 0f, t = 0f, d = 0f, h = 0f, m = 0f, w = 0f;
             float sr = 0f, sg = 0f, sb = 0f, ss = 0f, sf = 0f, sh = 0f;
@@ -181,7 +189,8 @@ public final class AirFog {
             tSH = sh / n;
         }
         float dt = (float) Math.min(0.25, Math.max(0.0, AtmosClock.deltaSeconds()));
-        float k = 1f - (float) Math.exp(-dt / 3f);
+        float k = arrived ? 1f : 1f - (float) Math.exp(-dt / 3f);
+        arrived = false;
         tintR += (tR - tintR) * k;
         tintG += (tG - tintG) * k;
         tintB += (tB - tintB) * k;
@@ -190,6 +199,12 @@ public final class AirFog {
         haze += (tH - haze) * k;
         mist += (tM - mist) * k;
         wet += (tWet - wet) * k;
+        if (storm < 0.01f) {
+            // 0.18.7: no storm land around until now: start from its color, not from black or the last desert's.
+            stormR = tSR;
+            stormG = tSG;
+            stormB = tSB;
+        }
         storm += (tS - storm) * k;
         stormR += (tSR - stormR) * k;
         stormG += (tSG - stormG) * k;
@@ -201,9 +216,17 @@ public final class AirFog {
     /**
      * 0.12.0: how much a sandstorm (a rain spell over dry sandy biomes with a storm profile) shapes the air now, 0..1,
      * from the rain's wetness and the share of storm biomes around. The weather mod draws the blowing sand.
+     * 0.18.7: while a weather mod draws it (Stratos 0.7.0, {@link SandSignal}), its level counts instead, so the fog rises
+     * and falls with the grains; only where there is a storm profile to take a color from.
      */
     public static float sandstorm(float wetness) {
-        return Math.min(1f, storm * wetness * 1.25f);
+        long frame = AtmosClient.frame();
+        return SandSignal.live(frame) ? SandSignal.level(frame) * profileShare() : Math.min(1f, storm * wetness * 1.25f);
+    }
+
+    /** 0.18.7: 1 where enough of the land around has a storm profile, 0 where none has. */
+    private static float profileShare() {
+        return smoothstep(0.02f, 0.25f, storm);
     }
 
     /** 0.12.0: the distant haze's extra thickness in a sandstorm (1 = none). */
@@ -240,9 +263,10 @@ public final class AirFog {
             green += (stormG * bright - green) * sand * 0.85f;
             blue += (stormB * bright - blue) * sand * 0.85f;
         }
-        event.setRed(red);
-        event.setGreen(green);
-        event.setBlue(blue);
+        // 0.19.0 (ATMOS-007)
+        event.setRed(clamp01(red));
+        event.setGreen(clamp01(green));
+        event.setBlue(clamp01(blue));
     }
 
     /** The fog colour's own brightness (day/night): the biome colour is scaled to it, so nights stay dark. */
@@ -258,7 +282,11 @@ public final class AirFog {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         Camera camera = event.getCamera();
-        if (!applies(camera, level) || event.getFogShape() != FogShape.CYLINDER && event.getFogShape() != FogShape.SPHERE) {
+        if (!applies(camera, level)) {
+            mistNow = 0f; // 0.19.0: under water or in the Nether the last dawn's mist stayed, and a fogbow with it
+            return;
+        }
+        if (event.getFogShape() != FogShape.CYLINDER && event.getFogShape() != FogShape.SPHERE) {
             return;
         }
         float partial = (float) event.getPartialTick();
@@ -268,6 +296,8 @@ public final class AirFog {
             scale *= 1f - 0.35f * wetNow - 0.2f * level.getThunderLevel(partial);
             // 0.12.0: a sandstorm closes the fog in to the storm profile's distance.
             scale *= 1f + (stormFog - 1f) * sandstorm(wetNow);
+            // 0.18.7: Stratos then leaves the distance to this fog (one haze, not two).
+            SandSignal.setFogShare(AtmosClient.frame(), profileShare());
         }
         if (AtmospheraConfig.morningMist.get()) {
             // Dawn mist: from just before sunrise until the sun is about 20 degrees up, low over wet ground.
@@ -283,6 +313,8 @@ public final class AirFog {
         if (Math.abs(scale - 1f) < 0.002f) {
             return;
         }
+        // 0.19.0 (ATMOS-007): biome fog at 200% took a dense biome's distance below zero
+        scale = Math.max(0.03f, scale);
         float far = event.getFarPlaneDistance();
         event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance() * scale, far * scale * 0.9f));
         event.setFarPlaneDistance(far * scale);

@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
 import org.joml.Matrix4f;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -20,12 +21,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(LevelRenderer.class)
 public abstract class LevelRendererMoonMixin {
+    @Unique
     private static final float[] ATMOSPHERA$TINT = new float[3];
 
     @Inject(method = "renderSky", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/multiplayer/ClientLevel;getMoonPhase()I"), require = 0)
     private void atmosphera$bloodMoon(PoseStack pose, Matrix4f projection, float partialTick, Camera camera, boolean foggy,
                                    Runnable fogSetup, CallbackInfo ci) {
+        if (Minecraft.getInstance().level == null) {
+            return;
+        }
         SkyEvents.ensure(Minecraft.getInstance().level, partialTick);
         if (SkyEvents.discTint(ATMOSPHERA$TINT)) {
             float[] colour = RenderSystem.getShaderColor();

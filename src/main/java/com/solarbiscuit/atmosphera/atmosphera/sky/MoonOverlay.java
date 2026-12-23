@@ -16,7 +16,6 @@ import net.minecraft.client.renderer.DimensionSpecialEffects;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
-import org.lwjgl.system.MemoryStack;
 
 /**
  * 0.9.0 "Omens": the blood moon on a skybox's moon (Dramatic Skies and other Nuit skies), for when Atmosphera's own sky
@@ -59,7 +58,7 @@ public final class MoonOverlay {
             return;
         }
         GlStateSnapshot saved = GlStateSnapshot.save();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }

@@ -3,7 +3,6 @@ package com.solarbiscuit.atmosphera.atmosphera.air;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
@@ -15,7 +14,6 @@ import net.minecraft.tags.TagKey;
 import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.world.level.biome.Biome;
 
-import java.io.Reader;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -89,9 +87,10 @@ public final class AirData {
             List<Entry> loaded = new ArrayList<>();
             Map<ResourceLocation, Resource> files = manager.listResources("air", id -> id.getPath().endsWith(".json")
                     && id.getNamespace().equals(Atmosphera.MOD_ID));
-            for (Map.Entry<ResourceLocation, Resource> file : files.entrySet()) {
-                try (Reader reader = file.getValue().openAsReader()) {
-                    loaded.add(parse(JsonParser.parseReader(reader).getAsJsonObject()));
+            for (Map.Entry<ResourceLocation, Resource> file : new java.util.TreeMap<>(files).entrySet()) {
+                // 0.19.0 (ATMOS-010): in name order, so that of two profiles with one priority the same one always wins
+                try {
+                    loaded.add(parse(file.getKey(), com.solarbiscuit.atmosphera.lib.util.AtmosJson.read(file.getValue())));
                 } catch (Exception e) {
                     Atmosphera.LOGGER.warn("Air profile {} could not be read ({}); skipped.", file.getKey(), e.toString());
                 }
@@ -106,16 +105,20 @@ public final class AirData {
         }
     }
 
-    private static Entry parse(JsonObject json) {
+    private static Entry parse(ResourceLocation file, JsonObject json) {
         List<ResourceLocation> ids = new ArrayList<>();
         List<TagKey<Biome>> tags = new ArrayList<>();
         JsonArray biomes = json.getAsJsonArray("biomes");
         for (JsonElement element : biomes) {
-            String s = element.getAsString();
-            if (s.startsWith("#")) {
-                tags.add(TagKey.create(Registries.BIOME, new ResourceLocation(s.substring(1))));
+            String s = element.isJsonPrimitive() ? element.getAsString() : "";
+            // 0.19.0: one bad name costs that name, not the whole profile
+            ResourceLocation id = ResourceLocation.tryParse(s.startsWith("#") ? s.substring(1) : s);
+            if (id == null || s.isEmpty()) {
+                Atmosphera.LOGGER.warn("Air profile {}: {} is no biome or tag; left out.", file, element);
+            } else if (s.startsWith("#")) {
+                tags.add(TagKey.create(Registries.BIOME, id));
             } else {
-                ids.add(new ResourceLocation(s));
+                ids.add(id);
             }
         }
         // 0.14.2: AtmospheraLib's readers (0.11.0); an unreadable colour is black, an unreadable number its default.

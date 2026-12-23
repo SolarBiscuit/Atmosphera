@@ -120,7 +120,8 @@ public final class SkyEvents {
     private static final double[] pillarZ = new double[PILLARS];
     private static final long[] pillarHash = new long[PILLARS];
     private static int pillarCount;
-    private static int pillarCountdown;
+    /** When the lights around are looked up again; 0 = now. */
+    private static long pillarsDue;
 
     static final int METEORS = 4;
 
@@ -329,7 +330,7 @@ public final class SkyEvents {
             nextColdSample = 0L;
             cold = -1f;
             bowSeconds = 0f;
-            pillarCountdown = 0;
+            pillarsDue = 0L;
             prevRain = level.getRainLevel(partial);
         }
         readForceList();
@@ -349,7 +350,7 @@ public final class SkyEvents {
         float dark = smoothstep(-0.10f, -0.26f, sunY);
 
         long now = System.nanoTime();
-        if (now - nextColdSample >= 0L) {
+        if (cold < 0f || now - nextColdSample >= 0L) { // 0.19.0: the clock may start below zero, where "0" is far ahead
             nextColdSample = now + 500_000_000L;
             BlockPos pos = BlockPos.containing(cam.x, Math.min(cam.y, level.getMaxBuildHeight() - 1), cam.z);
             Biome biome = level.getBiome(pos).value();
@@ -564,7 +565,8 @@ public final class SkyEvents {
         fx[6] = zodiacal;
         // u_Fx6: aurora time and seed, noctilucent upper limit (sine of the elevation; it sinks as the sun does),
         // pillar count.
-        float seconds = (float) ((level.getGameTime() % 72000L + partial) / 20.0);
+        // 0.19.0 (ATMOS-014): wraps every 72 hours (was 1), a whole number of cycles of every drift in sky_nightfx
+        float seconds = (float) ((level.getGameTime() % (20L * SkyGlsl.DRIFT_SECONDS) + (double) partial) / 20.0);
         fx[24] = seconds;
         fx[25] = unit(mix(day * 0x9E3779B97F4A7C15L ^ dim ^ 0xAAL));
         fx[26] = lerp(0.5f, 0.12f, clamp01((-sunY - 0.105f) / 0.17f));
@@ -682,7 +684,10 @@ public final class SkyEvents {
 
         fillPillars(cam, day, dim, hx, hz);
         fx[27] = pillarsDrawn;
-        fillMeteors(level, partial, day, dim, dark * clear, master);
+        // 0.19.0: a forced shower shows with the events or the meteors switched off, as every other forced sight does
+        fillMeteors((level.getGameTime() + (double) partial) / 20.0, day, dim, dark * clear,
+                master && AtmospheraConfig.meteors.get(), strength[Effect.METEOR_SHOWER.ordinal()],
+                forced[Effect.METEOR_SHOWER.ordinal()] == ON);
         fx[7] = meteorCount;
         if (pillarsDrawn > 0 || meteorCount > 0) {
             any = true;
@@ -713,8 +718,9 @@ public final class SkyEvents {
         }
         float night = smoothstep(-0.10f, -0.26f, sunY) * s;
         if (night > 0.01f) {
-            if (--pillarCountdown <= 0) {
-                pillarCountdown = 20;
+            long now = System.nanoTime();
+            if (pillarsDue == 0L || now - pillarsDue >= 0) { // 0.19.0: by time (it was every 20 frames, 13 times a second at 260 fps)
+                pillarsDue = now + 250_000_000L;
                 findPillars(cam, day, dim);
             }
             for (int i = 0; i < pillarCount && n < PILLARS; i++) {
@@ -769,13 +775,11 @@ public final class SkyEvents {
      * Meteors: each game second may start one (the same for every player). A sporadic one about every 45 s on a dark
      * night; a shower sends several a second from its radiant.
      */
-    private static void fillMeteors(ClientLevel level, float partial, long day, long dim, float visible, boolean master) {
+    static void fillMeteors(double now, long day, long dim, float visible, boolean sporadic, float shower, boolean forcedShower) {
         meteorCount = 0;
-        if (!master || !AtmospheraConfig.meteors.get() || visible < 0.05f) {
+        if (!sporadic && !forcedShower || visible < 0.05f) {
             return;
         }
-        float shower = strength[Effect.METEOR_SHOWER.ordinal()];
-        double now = (level.getGameTime() + (double) partial) / 20.0;
         long second = (long) Math.floor(now);
         long rh = mix(day * 0x9E3779B97F4A7C15L ^ dim ^ 0x3E7L);
         // The shower's radiant, 25 to 70 degrees up.
@@ -786,7 +790,7 @@ public final class SkyEvents {
             for (int slot = 0; slot < 3 && meteorCount < METEORS; slot++) {
                 long h = mix(s * 0x9E3779B97F4A7C15L ^ slot * 0xC2B2AE3D27D4EB4FL ^ dim);
                 boolean fromShower = slot > 0;
-                float rate = fromShower ? 0.3f * shower : 1f / 45f;
+                float rate = fromShower ? 0.3f * shower : sporadic ? 1f / 45f : 0f;
                 if (unit(h) >= rate) {
                     continue;
                 }

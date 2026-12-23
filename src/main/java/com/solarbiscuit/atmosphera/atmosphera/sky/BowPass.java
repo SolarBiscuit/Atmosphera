@@ -20,7 +20,6 @@ import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
-import org.lwjgl.system.MemoryStack;
 
 /**
  * Rainbows, moonbows and fogbows (0.7.0 "Optics"): light bent back by drops in the air between the eye and the scene,
@@ -68,14 +67,14 @@ public final class BowPass {
         float sign = byMoon ? 1f : -1f;
         FrameUniforms.update(AtmosClient.frame());
         GlStateSnapshot saved = GlStateSnapshot.save();
-        try (MemoryStack stack = MemoryStack.stackPush()) {
+        try {
             if (!RenderTargets.bindColorOnly(scene)) {
                 return;
             }
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
+            GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, scene.depthTexture());
             GlCalls.useProgram(PROGRAM.id());
-            GL20C.glUniform1i(PROGRAM.u(0), 12);
+            GL20C.glUniform1i(PROGRAM.u(0), com.solarbiscuit.atmosphera.lib.gpu.PostUnits.unit(0)); // 0.19.0: was 12, the scene copy's
             GL20C.glUniformMatrix4fv(PROGRAM.u(1), false, com.solarbiscuit.atmosphera.lib.gpu.GlScratch.mat4(ctx.invViewProjection()));
             // The bow's axis points away from its light: from the sun by day, from the moon (opposite the sun) by night.
             GL20C.glUniform4f(PROGRAM.u(2), SunSource.dirX() * sign, SunSource.dirY() * sign, SunSource.dirZ() * sign,
@@ -91,7 +90,7 @@ public final class BowPass {
             GpuTimers.end("atmosphera_bows");
             GL11C.glDisable(GL11C.GL_BLEND);
         } finally {
-            GL13C.glActiveTexture(GL13C.GL_TEXTURE12);
+            GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));
             GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
             saved.restore();
         }

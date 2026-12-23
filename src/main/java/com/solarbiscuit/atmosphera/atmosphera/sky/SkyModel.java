@@ -107,7 +107,7 @@ public final class SkyModel {
      */
     public static boolean sunlight(double heightKm, float muS, float[] out) {
         Tables built = tables;
-        if (built == null) {
+        if (built == null || !(Math.abs(muS) <= 2f) || Double.isNaN(heightKm)) {
             return false;
         }
         float[] table = built.sunlight();
@@ -164,7 +164,7 @@ public final class SkyModel {
     }
 
     private static void lookup(float[] table, float muS, float[] out) {
-        if (table == null) {
+        if (table == null || Float.isNaN(muS)) {
             out[0] = out[1] = out[2] = 0f;
             return;
         }

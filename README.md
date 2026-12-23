@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/SolarBiscuit/Atmosphera/main/docs/logo/atmosphera-icon.svg" width="160" alt="Atmosphera">
+  <img src="docs/img/showcase/banner.png" alt="Atmosphera: sky and air for Minecraft Forge 1.20.1" width="100%">
 </p>
 
 # Atmosphera
@@ -8,7 +8,7 @@ Sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) sui
 physically based sky with sunsets, stars, night photos, nebulae, auroras, halos and rainbows, biome fog and distant
 haze, **without a shaderpack**.
 
-**Current version: 0.18.6** (needs AtmospheraLib 0.17.9 or newer). Since 0.18.1 the jar is 19 MB: the pictures are
+**Current version: 0.19.0** (needs AtmospheraLib 0.19.0 or newer). Since 0.18.1 the jar is 19 MB: the pictures are
 sized for a 4K screen (night photos up to 4096 pixels, the purple ones full size, nebulae and the moon map 2048).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw

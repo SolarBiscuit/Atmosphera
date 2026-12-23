@@ -1,9 +1,6 @@
 package com.solarbiscuit.atmosphera.atmosphera;
 
-import com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass;
 import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
-import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.fml.loading.FMLEnvironment;
@@ -28,35 +25,11 @@ public final class Atmosphera {
             LOGGER.info("Atmosphera is client-only; inactive on this dedicated server.");
             return;
         }
-        IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         convertStarAmount();
         convertSkyBrightness();
         renameLodDepth();
-        AtmospheraConfig.register();
-        SkyPass.register();
-        // 0.14.1: the left world is let go at once (lib 0.10.3 hook).
-        com.solarbiscuit.atmosphera.lib.client.AtmosClient.onLeaveLevel(() -> {
-            com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents.forgetLevel();
-            com.solarbiscuit.atmosphera.atmosphera.air.AirFog.forgetLevel();
-        });
-        com.solarbiscuit.atmosphera.atmosphera.air.AirFog.register();
-        // 0.9.0: the blood moon on skybox moons; 0.7.0: /atmosphera skyeffect (a client command).
-        com.solarbiscuit.atmosphera.atmosphera.sky.MoonOverlay.register();
-        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
-                (net.minecraftforge.client.event.RegisterClientCommandsEvent e) -> AtmospheraCommand.register(e.getDispatcher()));
-        // 0.6.0: /atmosphera reload shaders (and the reload key) rebuilds Atmosphera's programs and tables too.
-        com.solarbiscuit.atmosphera.lib.options.AtmosReload.register(MOD_ID, () -> {
-            SkyPass.release();
-            com.solarbiscuit.atmosphera.atmosphera.air.HazePass.release();
-            com.solarbiscuit.atmosphera.atmosphera.sky.BowPass.release();
-            com.solarbiscuit.atmosphera.atmosphera.sky.MoonOverlay.release();
-        });
-        modBus.addListener((RegisterClientReloadListenersEvent e) -> {
-            e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.air.AirData.Loader());
-            e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.NebulaImages.Loader());
-            e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap.Loader());
-            e.registerReloadListener(new com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Loader());
-        });
+        // 0.19.0 (ATMOS-011): what names client classes is in a class of its own, which a server never loads
+        AtmospheraClient.init(FMLJavaModLoadingContext.get().getModEventBus());
     }
 
     /**
@@ -89,7 +62,7 @@ public final class Atmosphera {
                             if (Math.abs(old - 1.0) < 1e-6) {
                                 return null;
                             }
-                            double now = Math.min(4.0, old * com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.OLD_EXPOSURE / 14.0);
+                            double now = Math.min(4.0, old * 32.0 / 14.0 /* SkyPass.OLD_EXPOSURE / EXPOSURE */);
                             return String.format(java.util.Locale.ROOT, "%.3f", now);
                         }, LOGGER, "sky brightness");
         if (change != null) {

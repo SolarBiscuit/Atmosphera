@@ -13,6 +13,12 @@ package com.solarbiscuit.atmosphera.atmosphera.sky;
  * Venus and the Earth's shadow come out of the model itself.
  */
 final class SkyGlsl {
+    /**
+     * 0.19.0: the period of the drift clock (u_Fx[6].x), 72 hours. A rate must be a whole number of texture widths in it, or
+     * the auroras and noctilucent clouds jump when it wraps; the shader writes them as n / 259200.
+     */
+    static final long DRIFT_SECONDS = 259_200L;
+
     private SkyGlsl() {
     }
 
@@ -540,7 +546,7 @@ final class SkyGlsl {
                 // (docs/Research/Lumis/OH-SHINY-SUN-STUDY.md, "One design for the sun"; 0.18.2: white).
                 // 0.18.5: the golden sun switch (u_Look2.z) chooses it; off, the white disc and corona of 0.18.2.
                 vec3 gold = vec3(1.00, 0.80, 0.50);
-                vec3 limb = mix(vec3(1.0), mix(vec3(1.00, 0.97, 0.90), gold, pow(1.0 - mu, 1.5)), u_Look2.z);
+                vec3 limb = mix(vec3(1.0), mix(vec3(1.00, 0.97, 0.90), gold, pow(max(1.0 - mu, 0.0), 1.5)), u_Look2.z);
                 disc = tint * limb * (1.0 - 0.45 * (1.0 - mu)) * edge * fade;
                 float corona = exp(-max(ang - rad, 0.0) / (rad * 0.7)) * 0.35 * (1.0 - edge);
                 return max(disc, tint * mix(vec3(1.0), gold, u_Look2.z) * corona * fade);
@@ -611,13 +617,13 @@ final class SkyGlsl {
                     if (mask > 0.01) {
                         float t = u_Fx[6].x;
                         vec2 p = dir.xz / (dir.y + 0.12);
-                        vec2 warp = (textureLod(u_Noise, p * 0.04 + vec2(u_Fx[6].y, t * 0.0015), 0.0).ga - 0.5) * 0.25;
+                        vec2 warp = (textureLod(u_Noise, p * 0.04 + vec2(u_Fx[6].y, t * (389.0 / 259200.0)), 0.0).ga - 0.5) * 0.25;
                         // 0.9.0: the rays come from the warp's own fetch, and 4 layers (6 cost 0.05 ms at 1440p).
                         float rays = 0.65 + 1.4 * abs(warp.x);
                         vec3 sum = vec3(0.0);
                         for (int k = 0; k < 4; k++) {
                             float fk = float(k) * 0.3333;
-                            vec2 q = p * (1.0 + 0.22 * fk) * 0.09 + warp + vec2(t * 0.003, u_Fx[6].y * 3.0);
+                            vec2 q = p * (1.0 + 0.22 * fk) * 0.09 + warp + vec2(t * (778.0 / 259200.0), u_Fx[6].y * 3.0);
                             float ridge = 1.0 - abs(2.0 * textureLod(u_Noise, q, 0.0).a - 1.0);
                             ridge *= ridge;
                             ridge *= ridge;
@@ -635,8 +641,8 @@ final class SkyGlsl {
                     if (mask > 0.01) {
                         float t = u_Fx[6].x;
                         float az = sky_atan2(dir.x, dir.z);
-                        vec2 q = vec2(az * 1.6 + t * 0.002, dir.y * 6.0 + u_Fx[6].y * 2.0);
-                        float rays = textureLod(u_Noise, vec2(az * 2.4 + u_Fx[6].y * 5.0, t * 0.0008), 0.0).a;
+                        vec2 q = vec2(az * 1.6 + t * (518.0 / 259200.0), dir.y * 6.0 + u_Fx[6].y * 2.0);
+                        float rays = textureLod(u_Noise, vec2(az * 2.4 + u_Fx[6].y * 5.0, t * (207.0 / 259200.0)), 0.0).a;
                         rays = 0.45 + 1.1 * smoothstep(0.35, 0.85, rays);
                         float ridge = 1.0 - abs(2.0 * textureLod(u_Noise, q * vec2(1.0, 0.25), 0.0).a - 1.0);
                         ridge *= ridge;
@@ -652,7 +658,7 @@ final class SkyGlsl {
                     float band = smoothstep(0.03, 0.09, dir.y) * (1.0 - smoothstep(u_Fx[6].z * 0.6, u_Fx[6].z, dir.y));
                     float m = smoothstep(0.1, 0.8, dot(hz, u_Fx[7].xy)) * band;
                     if (m > 0.01) {
-                        vec2 p = dir.xz / (dir.y + 0.05) * 0.035 + vec2(u_Fx[6].y * 5.0, u_Fx[6].x * 0.0004);
+                        vec2 p = dir.xz / (dir.y + 0.05) * 0.035 + vec2(u_Fx[6].y * 5.0, u_Fx[6].x * (100.0 / 259200.0));
                         float fibres = textureLod(u_Noise, p, 0.0).r;
                         float field = textureLod(u_Noise, p * 0.31 + 0.4, 0.0).a;
                         float ripple = 0.5 + 0.5 * sin(dot(p, vec2(210.0, 130.0)) + 6.0 * field);
@@ -662,7 +668,7 @@ final class SkyGlsl {
                 }
                 // Light pillars: columns of light standing over distant lights (and over a sun at the horizon), from flat ice
                 // crystals drifting near the ground. A bright core low down and a faint glow round it.
-                int pillars = int(u_Fx[6].w);
+                int pillars = min(int(u_Fx[6].w), 8);
                 for (int i = 0; i < pillars; i++) {
                     vec4 pl = u_Pillar[i];
                     if (dot(hz, pl.xy) > 0.98) {
@@ -672,7 +678,7 @@ final class SkyGlsl {
                     }
                 }
                 // Meteors: a short streak from the tail to the head, brightest at the head.
-                int meteors = int(u_Fx[1].w);
+                int meteors = min(int(u_Fx[1].w), 4);
                 for (int i = 0; i < meteors; i++) {
                     vec3 tail = u_Meteor[2 * i + 1].xyz;
                     vec3 seg = u_Meteor[2 * i].xyz - tail;
@@ -709,7 +715,7 @@ final class SkyGlsl {
                 vec3 img = textureLod(tex, uv, log2(max(texels, 1.0))).rgb;
                 float lum = dot(img, vec3(0.3, 0.6, 0.1));
                 vec2 e = (uv - 0.5) * 2.0;
-                float around = atan(e.y, e.x);
+                float around = sky_atan2(e.y, e.x);// defined at the center too
                 float warp = 0.13 * sin(3.0 * around + b.y * 2.3) + 0.08 * sin(5.0 * around + b.y * 4.1)
                         + 0.05 * sin(8.0 * around + b.y * 6.7);
                 float falloff = 1.0 - smoothstep(0.45, 1.0, length(e) + warp);
@@ -748,7 +754,7 @@ final class SkyGlsl {
                 float hzAz = sky_atan2(dir.z, dir.x) - u_SkyCam.z;
                 float hzLat = clamp((0.035 - u_Time.w) / 1.5707963, 0.0, 1.0);
                 vec3 hzLum = textureLod(u_SkyView, vec2(fract(hzAz / 6.2831853), 0.5 + 0.5 * sqrt(hzLat)), 0.0).rgb;
-                vec3 hzC = mix(fogC, pow(vec3(1.0) - exp(-hzLum * u_SkyCam.w), vec3(1.0 / 2.2)), 0.5);
+                vec3 hzC = mix(fogC, pow(max(vec3(1.0) - exp(-hzLum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2)), 0.5);
                 if (dir.y <= 0.0) {
                     // Below the horizon the sky carries on in the horizon colour (the user's Atmospherics "sky wall"),
                     // darkening only slowly towards the void, so there is no edge to see under a terrain silhouette.
@@ -763,7 +769,7 @@ final class SkyGlsl {
                 lum = sky_saturate(lum, 1.0 - 0.6 * rain) * (1.0 - 0.35 * rain - 0.2 * u_Look.w);
                 // Linear light to the screen: exposure (raised in twilight, as eyes adapt), a soft shoulder, display
                 // gamma. Everything after this is in the game's display values (like the fog colour).
-                vec3 col = pow(vec3(1.0) - exp(-lum * u_SkyCam.w), vec3(1.0 / 2.2));
+                vec3 col = pow(max(vec3(1.0) - exp(-lum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2));
                 if (!mapMode) {
                     col = max(col, sky_sun(dir, sunT) * sky_open());
                     if (u_Look2.z > 0.5 && u_SkyCam.y > -0.1) {

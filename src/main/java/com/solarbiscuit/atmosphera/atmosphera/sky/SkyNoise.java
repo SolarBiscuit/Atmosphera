@@ -9,7 +9,6 @@ import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
 import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
 import org.lwjgl.opengl.GL11C;
-import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL30C;
 
 import java.nio.ByteBuffer;
@@ -27,7 +26,9 @@ final class SkyNoise {
     private static final int SEED = 0x5715A705;
 
     private static volatile ByteBuffer data;
-    private static volatile boolean generating;
+    private static boolean generating;
+    /** 0.19.0 (ATMOS-004): counts the releases; what a generation started before one brings is not wanted any more. */
+    private static int run;
     private static int texture;
 
     private SkyNoise() {
@@ -41,7 +42,11 @@ final class SkyNoise {
         if (data == null) {
             if (!generating) {
                 generating = true;
-                Thread thread = new Thread(SkyNoise::generate, "Atmosphera sky noise");
+                int mine;
+                synchronized (SkyNoise.class) {
+                    mine = run;
+                }
+                Thread thread = new Thread(() -> generate(mine), "Atmosphera sky noise");
                 thread.setDaemon(true);
                 thread.setPriority(Thread.MIN_PRIORITY + 1);
                 thread.start();
@@ -56,15 +61,23 @@ final class SkyNoise {
         return texture;
     }
 
-    /** Frees the texture; the next {@link #ready()} generates it again. */
+    /** Frees the texture and the buffer; the next {@link #ready()} generates it again, also after an error (0.19.0). */
     static void release() {
+        synchronized (SkyNoise.class) {
+            run++;
+            if (data != null) {
+                NativeMemory.free(data);
+                data = null;
+            }
+        }
+        generating = false;
         if (texture != 0) {
             GpuResources.deleteTexture(texture);
             texture = 0;
         }
     }
 
-    private static void generate() {
+    private static void generate(int mine) {
         long start = System.nanoTime();
         ByteBuffer out = null;
         try {
@@ -87,10 +100,16 @@ final class SkyNoise {
                     out.put(i + 3, toByte((slow - 0.5f) * 1.5f + 0.5f));
                 }
             }
-            data = out;
+            synchronized (SkyNoise.class) {
+                if (mine != run) {
+                    NativeMemory.free(out);
+                    return;
+                }
+                data = out;
+            }
             Atmosphera.LOGGER.info("Sky noise generated in {} ms", (System.nanoTime() - start) / 1_000_000);
         } catch (Throwable t) {
-            // generating stays true: no new attempt every frame
+            // generating stays true: no new attempt every frame, only after a release (shader reload)
             Atmosphera.LOGGER.error("Sky noise generation failed; the sky stays off", t);
             if (out != null) {
                 NativeMemory.free(out);
@@ -100,27 +119,31 @@ final class SkyNoise {
 
     private static void upload() {
         ByteBuffer texels = data;
-        int previousUnit = GL11C.glGetInteger(GL13C.GL_ACTIVE_TEXTURE);
-        GL13C.glActiveTexture(GL13C.GL_TEXTURE15);
-        Uploads.begin(1);
+        int made = GpuResources.texture("Atmosphera sky noise");
         try {
-            texture = GpuResources.texture("Atmosphera sky noise");
-            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
-            GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, SIZE, SIZE, 0, GL11C.GL_RGBA,
-                    GL11C.GL_UNSIGNED_BYTE, texels);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL11C.GL_REPEAT);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR_MIPMAP_LINEAR);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
-            GL30C.glGenerateMipmap(GL11C.GL_TEXTURE_2D);
-            GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, 0);
-            GpuResources.textureBytes(texture, SIZE * SIZE * 4L * 4 / 3);
+            com.solarbiscuit.atmosphera.lib.gpu.Textures.with2D(SkyPass.SCRATCH_UNIT, made, () -> {
+                Uploads.begin(1);
+                try {
+                    GlCalls.texImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, SIZE, SIZE, 0, GL11C.GL_RGBA,
+                            GL11C.GL_UNSIGNED_BYTE, texels);
+                } finally {
+                    Uploads.end();
+                }
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL11C.GL_REPEAT);
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR_MIPMAP_LINEAR);
+                GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
+                GL30C.glGenerateMipmap(GL11C.GL_TEXTURE_2D);
+            });
+            GpuResources.textureBytes(made, SIZE * SIZE * 4L * 4 / 3);
+            texture = made;
+            generating = false;
         } finally {
-            Uploads.end();
-            GL13C.glActiveTexture(previousUnit);
+            if (texture == 0) {
+                GpuResources.deleteTexture(made);
+            }
             NativeMemory.free(texels);
             data = null;
-            generating = false;
         }
     }
 
