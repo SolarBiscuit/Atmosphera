@@ -12,7 +12,7 @@ haze, **without a shaderpack**.
 the purple ones full size, nebulae and the moon map 2048).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
-> their own sky) and under Fabulous graphics.
+> their own sky). Under Fabulous graphics the distant haze and rainbows are off.
 
 Atmosphera draws no clouds: vanilla's clouds, or those of any cloud mod you have, show as usual. Rain hides the sun,
 the stars, the moon and the nebulae.
