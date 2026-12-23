@@ -94,11 +94,13 @@ public final class NebulaImages {
     /** The images found in the resource packs (listed once per resource reload). */
     public static List<ResourceLocation> list() {
         if (images == null) {
+            long start = System.nanoTime();
             List<ResourceLocation> found = new ArrayList<>(Minecraft.getInstance().getResourceManager().listResources(FOLDER,
                     id -> id.getPath().endsWith(".jpg") || id.getPath().endsWith(".jpeg") || id.getPath().endsWith(".png")).keySet());
             found.sort(Comparator.comparing((ResourceLocation id) -> !Atmosphera.MOD_ID.equals(id.getNamespace()))
                     .thenComparing(ResourceLocation::getNamespace).thenComparing(ResourceLocation::getPath));
             images = List.copyOf(found);
+            Atmosphera.LOGGER.debug("[Atmosphera] {} nebula images listed in {} us", found.size(), (System.nanoTime() - start) / 1000);
             if (found.isEmpty() && !failedLogged) {
                 failedLogged = true;
                 Atmosphera.LOGGER.info("[Atmosphera] Atmosphera found no nebula images under {}", FOLDER);
@@ -236,6 +238,7 @@ public final class NebulaImages {
                 Detail detail0 = pendingDetail;
                 pending = null;
                 if (decoded == null) {
+                    freeTexture(); // 0.20.0 (CN-ATM-8): the image before stood in for the one that cannot be read
                     loadedIndex = index0;
                     loadedDetail = detail0;
                     return;
@@ -331,9 +334,16 @@ public final class NebulaImages {
         if (decoded == null) {
             return null;
         }
-        Decoded image = new Decoded(decoded);
-        meanColor(image);
-        return image;
+        try {
+            Decoded image = new Decoded(decoded);
+            meanColor(image);
+            return image;
+        } catch (RuntimeException | Error e) {
+            // 0.20.0 (CN-ATM-4): thrown on from here, it ended a frame, and the pixels stayed allocated
+            decoded.free();
+            Atmosphera.LOGGER.warn("[Atmosphera] Could not prepare the nebula image {}", id, e);
+            return null;
+        }
     }
 
     /** The mean color of every 16th texel of every 16th row. */

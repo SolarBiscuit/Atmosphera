@@ -174,7 +174,13 @@ public final class SkyPass {
             @Override
             public boolean moonTint(float[] rgb) {
                 // 0.9.0: a lunar eclipse dims and reddens the moon's light.
-                return SkyEvents.moonTint(rgb);
+                return drawn() && SkyEvents.moonTint(rgb); // 0.20.0 (CN-ATM-2): not a sight left from before the Nether
+            }
+
+            @Override
+            public float sunRadius() {
+                // 0.20.0 (CN-ATM-1): the sun's image on water has the size the "Sun size" option draws
+                return drawn() ? discRadius(AtmospheraConfig.sunSize.get()) : 0f;
             }
 
             @Override
@@ -195,7 +201,7 @@ public final class SkyPass {
             public boolean dayLight(float[] rgb) {
                 // 0.13.0 (lib 0.10.2): the daytime ice-crystal sights brighten the daylight a little (Lumis adds up to
                 // 15%): a bright halo and sun dogs warm-white, a circumzenithal arc bluish, light pillars the sun's color.
-                if (SunSource.dirY() <= 0f) {
+                if (!drawn() || SunSource.dirY() <= 0f) {
                     return false;
                 }
                 float halo = SkyEvents.strength(SkyEvents.Effect.HALO);
@@ -314,6 +320,11 @@ public final class SkyPass {
         float b = ((p >> 16) & 0xFF) / 255f;
         float a = ((p >>> 24) & 0xFF) / 255f;
         return (0.3f * r + 0.6f * g + 0.1f * b) * a;
+    }
+
+    /** The drawn sun's angular radius in radians for a "Sun size" (1 = 100%, 0.75 degrees). */
+    static float discRadius(double size) {
+        return (float) Math.toRadians(0.75 * size);
     }
 
     /** True while the sky was drawn this frame or the one before. */
@@ -530,7 +541,7 @@ public final class SkyPass {
             lastHorizon = (float) -Math.asin(Math.min(1.0, Math.sqrt(Math.max(radius * (double) radius
                     - SkyModel.RG * SkyModel.RG, 0.0)) / radius));
             GL20C.glUniform4f(u[6], radius, sunY, lastSunAzimuth, lastExposure);
-            float sunRadius = (float) Math.toRadians(0.75 * AtmospheraConfig.sunSize.get());
+            float sunRadius = discRadius(AtmospheraConfig.sunSize.get());
             // 0.16.7 (AR-1): 5% larger (1.155 degrees at 100%, was 1.1).
             float moonRadius = (float) Math.toRadians(1.155 * AtmospheraConfig.moonSize.get());
             GL20C.glUniform4f(u[7], sx, sunY, sz, sunRadius);
@@ -551,7 +562,7 @@ public final class SkyPass {
             // y, z: cosines of the sun's and moon's early-out angles (8 and 3 radii).
             GL20C.glUniform4f(u[13], ((level.getGameTime() % 24000L) + partial) / 20f,
                     (float) Math.cos(Math.min(sunRadius * 8f, Math.PI)), (float) Math.cos(Math.min(moonRadius * 3f, Math.PI)),
-                    (float) -Math.asin(Math.min(1.0, Math.sqrt(Math.max(radius * (double) radius - SkyModel.RG * SkyModel.RG, 0.0)) / radius)));
+                    lastHorizon);
             // 0.3.2: the draw alone, apart from the pass's outer timer (which also catches work queued before it).
             boolean events = SkyEvents.any();
             GL20C.glUniform4f(u[15], 0f, 0f, events ? 1f : 0f, 0f);

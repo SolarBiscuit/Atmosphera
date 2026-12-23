@@ -301,8 +301,7 @@ public final class AirFog {
         }
         if (AtmospheraConfig.morningMist.get()) {
             // Dawn mist: from just before sunrise until the sun is about 20 degrees up, low over wet ground.
-            long time = level.getDayTime() % 24000L;
-            float dawn = time > 22500L ? (time - 22500L) / 1500f : time < 2500L ? 1f - time / 2500f : 0f;
+            float dawn = dawn(level.getDayTime());
             float low = 1f - smoothstep(64f, 110f, (float) camera.getPosition().y);
             float m = dawn * low * wet * Math.min(1.5f, mist);
             mistNow = Math.min(1f, m);
@@ -319,5 +318,11 @@ public final class AirFog {
         event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance() * scale, far * scale * 0.9f));
         event.setFarPlaneDistance(far * scale);
         event.setCanceled(true);
+    }
+
+    /** How far the morning mist is there, 0 to 1. 0.20.0 (CN-ATM-5): a day time below 0 gave mist all day. */
+    static float dawn(long dayTime) {
+        long time = Math.floorMod(dayTime, 24000L);
+        return time > 22500L ? (time - 22500L) / 1500f : time < 2500L ? 1f - time / 2500f : 0f;
     }
 }

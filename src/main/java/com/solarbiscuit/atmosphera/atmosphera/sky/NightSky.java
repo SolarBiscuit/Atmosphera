@@ -87,6 +87,9 @@ public final class NightSky {
     private static Decoded uploading;
     private static int uploadedRows;
     private static long readyNanos;
+    /** 0.20.0 (CN-ATM-3): the photo is freed this long after the option last asked for one (up to 90 MB of video memory). */
+    private static final long KEEP_NANOS = 60_000_000_000L;
+    private static long lastWanted;
 
     /** The style shown now: index into PHOTOS, or -1 (classic); the period it belongs to and how far into it. */
     private static int current = -1;
@@ -113,6 +116,12 @@ public final class NightSky {
         current = pick(level);
         int want = current;
         Detail detail = AtmospheraConfig.nightDetail.get();
+        if (want >= 0) {
+            lastWanted = System.nanoTime();
+        } else if (texture != 0 && uploading == null && System.nanoTime() - lastWanted > KEEP_NANOS) {
+            freeTexture();
+            Atmosphera.LOGGER.info("[Atmosphera] Night sky photos off for a minute: the photo was freed");
+        }
         if (uploading != null) {
             uploadStrip();
             return;
@@ -353,7 +362,7 @@ public final class NightSky {
         if (i < 0) {
             return "Night sky: classic (procedural)";
         }
-        long night = Math.max(0L, Math.floorDiv(level.getDayTime() - 6000L, 24000L));
+        long night = nightIndex(level.getDayTime()); // 0.20.0 (CN-ATM-5): folded as the photo's own period is
         boolean forced = AtmospheraConfig.nightStyle.get() != Style.AUTO;
         return forced ? "Night sky: " + PHOTOS[i].id + " (forced)"
                 : String.format(Locale.ROOT, "Night sky: %s, night %d of %d", PHOTOS[i].id, night - periodStart + 1,
