@@ -110,9 +110,10 @@ public final class HazePass {
         float partial = ctx.partialTick();
         float thunder = level.getThunderLevel(partial);
         float rain = Wetness.now(level, partial);
+        float whiteout = AirFog.whiteout();
         // Distance (beyond the start) at which half the light is lost.
         float half = 2600f / Math.max(0.05f, amount * AirFog.hazeScale() * AirFog.stormHazeScale(rain))
-                * (1f - 0.55f * rain - 0.15f * thunder);
+                * (1f - 0.55f * rain - 0.15f * thunder) * AirFog.whiteoutDistance(whiteout);
         int dh = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
         float lodFar = LodHost.farDistance(frame);
         GlStateSnapshot saved = GlStateSnapshot.save();
@@ -134,7 +135,7 @@ public final class HazePass {
             GL20C.glUniform4f(PROGRAM.u(4), half, 96f, lut != 0 ? 1f : 0f, SkyPass.horizonExposure());
             GL20C.glUniform4f(PROGRAM.u(5), SkyPass.sunAzimuth(), SkyPass.horizonAngle(), (float) ctx.camera().y, dh != 0 ? 1f : 0f);
             float[] fog = RenderSystem.getShaderFogColor();
-            GL20C.glUniform4f(PROGRAM.u(6), fog[0], fog[1], fog[2], 0f);
+            GL20C.glUniform4f(PROGRAM.u(6), fog[0], fog[1], fog[2], Math.min(1f, whiteout));
             var look = mc.gameRenderer.getMainCamera().getLookVector();
             GL20C.glUniform4f(PROGRAM.u(7), look.x(), look.y(), look.z(), lodFar);
             GL11C.glEnable(GL11C.GL_BLEND);
@@ -167,7 +168,7 @@ public final class HazePass {
             uniform mat4 u_InvViewProj;
             uniform vec4 u_Haze;     // x half distance, y start, z 1 = sky table bound, w exposure
             uniform vec4 u_Sky;      // x sun azimuth, y horizon elevation, z camera y, w 1 = DH depth bound
-            uniform vec4 u_FogCol;   // rgb fog color (the biome's air)
+            uniform vec4 u_FogCol;   // rgb fog color (the biome's air), w whiteout 0..1 (0.20.1)
             uniform vec4 u_Forward;  // xyz camera look direction, w LOD reach (blocks, 0 unknown; 0.16.2)
             in vec2 v_Uv;
             out vec4 fragColor;
@@ -186,6 +187,13 @@ public final class HazePass {
                     if (dh < 1e8) {
                         dist = min(dist, dh / max(dot(dir, u_Forward.xyz), 1e-3));
                     }
+                }
+                if (dist > 1e8 && u_FogCol.w > 0.0) {
+                    // 0.20.1: a whiteout hides the sky too, or fogged hills stand pale against a clear one: whole at the
+                    // horizon, where it meets the fogged ground, thinner overhead.
+                    float cover = u_FogCol.w * mix(0.95, 0.6, smoothstep(0.0, 0.8, dir.y));
+                    fragColor = vec4(u_FogCol.rgb * cover, 1.0 - cover);
+                    return;
                 }
                 if (dist > 1e8 || dist < u_Haze.y) {
                     discard;

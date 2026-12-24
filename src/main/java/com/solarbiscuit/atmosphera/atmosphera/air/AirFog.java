@@ -9,6 +9,7 @@ import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.feature.Capability;
 import com.solarbiscuit.atmosphera.lib.wind.AtmosClock;
 import com.solarbiscuit.atmosphera.lib.world.SandSignal;
+import com.solarbiscuit.atmosphera.lib.world.SnowSignal;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import net.minecraft.client.Camera;
@@ -30,7 +31,7 @@ import net.minecraftforge.common.MinecraftForge;
  * <ul>
  *   <li>Biome fog: color tint and fog distance from {@link AirData} profiles, averaged over the camera's biome and
  *       eight around it (48 blocks out), sampled a few times a second and eased over about 3 s, so borders blend.</li>
- *   <li>Weather fog: rain draws the fog in and grays it, thunder more.</li>
+ *   <li>Weather fog: rain draws the fog in and grays it, thunder more; a blizzard whitens it (0.20.1).</li>
  *   <li>Dawn mist: low over water and wet ground around sunrise, thinning as the sun climbs; rarer in dry biomes.</li>
  * </ul>
  * Only the overworld's kind of sky, only terrain fog (not water, lava, powder snow or blindness, which vanilla and
@@ -234,6 +235,24 @@ public final class AirFog {
         return 1f + (stormHaze - 1f) * sandstorm(wetness);
     }
 
+    /**
+     * 0.20.1: how much of a whiteout the air is, 0 to 1.5: what the weather mod's snow states ({@link SnowSignal}; Stratos 0.8.0)
+     * times the option. 0 without such a mod: vanilla's snow says nothing about how heavy it is.
+     */
+    static float whiteout() {
+        return SnowSignal.level(AtmosClient.frame()) * AtmospheraConfig.whiteout.get().floatValue();
+    }
+
+    /** 0.20.1: the share of the fog's distance left in a whiteout: under half at its full strength. */
+    static float whiteoutDistance(float whiteout) {
+        return 1f - 0.55f * whiteout;
+    }
+
+    /** 0.20.1: the share of the fog's start left in a whiteout: it begins close by and thickens gradually, without an edge. */
+    static float whiteoutStart(float whiteout) {
+        return 1f - 0.9f * Math.min(1f, whiteout);
+    }
+
     private static void fogColor(ViewportEvent.ComputeFogColor event) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
@@ -262,6 +281,14 @@ public final class AirFog {
             red += (stormR * bright - red) * sand * 0.85f;
             green += (stormG * bright - green) * sand * 0.85f;
             blue += (stormB * bright - blue) * sand * 0.85f;
+        }
+        float white = Math.min(1f, whiteout());
+        if (white > 0f) {
+            // 0.20.1: a blizzard whitens the fog at the fog's own brightness, so nights stay dark.
+            float bright = brightness(event);
+            red += (0.93f * bright - red) * white * 0.85f;
+            green += (0.96f * bright - green) * white * 0.85f;
+            blue += (bright - blue) * white * 0.85f;
         }
         // 0.19.0 (ATMOS-007)
         event.setRed(clamp01(red));
@@ -299,6 +326,9 @@ public final class AirFog {
             // 0.18.7: Stratos then leaves the distance to this fog (one haze, not two).
             SandSignal.setFogShare(AtmosClient.frame(), profileShare());
         }
+        // 0.20.1: an option of its own, so it does not follow "Weather fog". The share: one haze, as with the sand.
+        scale *= whiteoutDistance(whiteout());
+        SnowSignal.setFogShare(AtmosClient.frame(), AtmospheraConfig.whiteout.get().floatValue());
         if (AtmospheraConfig.morningMist.get()) {
             // Dawn mist: from just before sunrise until the sun is about 20 degrees up, low over wet ground.
             float dawn = dawn(level.getDayTime());
@@ -315,7 +345,7 @@ public final class AirFog {
         // 0.19.0 (ATMOS-007): biome fog at 200% took a dense biome's distance below zero
         scale = Math.max(0.03f, scale);
         float far = event.getFarPlaneDistance();
-        event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance() * scale, far * scale * 0.9f));
+        event.setNearPlaneDistance(Math.min(event.getNearPlaneDistance() * scale, far * scale * 0.9f) * whiteoutStart(whiteout()));
         event.setFarPlaneDistance(far * scale);
         event.setCanceled(true);
     }

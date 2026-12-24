@@ -11,6 +11,7 @@ public final class AtmospheraConfig {
     public static AtmosOption<Double> biomeFog;
     public static AtmosOption<Double> haze;
     public static AtmosOption<Boolean> weatherFog;
+    public static AtmosOption<Double> whiteout;
     public static AtmosOption<Boolean> morningMist;
     public static AtmosConfig.FeatureSwitch sky;
     public static AtmosOption<Double> skyBrightness;
@@ -81,6 +82,8 @@ public final class AtmospheraConfig {
                 "How hazy far terrain and LODs look. 0% turns the haze off.");
         weatherFog = config.toggle("weather_fog", true, ChangeTier.LIVE, "Weather fog",
                 "Rain and storms draw the fog in and gray it.");
+        whiteout = config.percent("whiteout", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Blizzard whiteout",
+                "How much heavy snow and blizzards whiten the fog and draw it in, with Stratos's snow. 0% turns it off.");
         morningMist = config.toggle("morning_mist", true, ChangeTier.LIVE, "Dawn mist",
                 "Mist low over water and wet ground around sunrise, lifting as the sun climbs.");
 
