@@ -14,7 +14,9 @@ import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
 import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
+import com.solarbiscuit.atmosphera.lib.shader.ShaderLibrary;
 import com.solarbiscuit.atmosphera.lib.world.SkySource;
+import com.solarbiscuit.atmosphera.lib.world.SunLook;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
@@ -222,6 +224,8 @@ public final class SkyPass {
                 () -> skyMap != 0 && AtmosClient.frame() - skyMapFrame <= 2 ? skyMap : 0);
     }
 
+    private static final float[] SUN_SHAPE = new float[4];
+    private static final float[] SUN_TINT = new float[4];
     private static final float[] NEB_MEAN = new float[3];
     /** 0.14.0: the night sky photo's uniforms (u_PhotoV[4]). */
     private static final float[] PHOTO_U = new float[16];
@@ -408,9 +412,10 @@ public final class SkyPass {
         moonBrightness = (eclipse ? 1f : level.getMoonBrightness()) * SkyEvents.moonLightScale();
         long frame = AtmosClient.frame();
         FrameUniforms.update(frame);
-        boolean pack = AtmospheraConfig.packSunMoon.get();
+        boolean pack = AtmospheraConfig.packSunMoon.get(); // 0.21.0: the moon alone; the sun has its style
+        SunLook.Style style = SunLook.style();
         // 0.19.0: before any raw GL: the first use loads the file, through vanilla's own state cache
-        int packSun = pack ? mc.getTextureManager().getTexture(PACK_SUN).getId() : 0;
+        int packSun = style == SunLook.Style.TEXTURED ? mc.getTextureManager().getTexture(PACK_SUN).getId() : 0;
         int packMoon = pack ? mc.getTextureManager().getTexture(PACK_MOON).getId() : 0;
         drawnNanos = System.nanoTime();
         imagesFreed = false;
@@ -551,9 +556,13 @@ public final class SkyPass {
             float rotation = level.getSunAngle(partial);
             GL20C.glUniform4f(u[10], AtmospheraConfig.stars.get().floatValue(), AtmospheraConfig.milkyWay.get().floatValue(),
                     (float) Math.cos(rotation), (float) Math.sin(rotation));
-            // z: 0.18.5, the family's golden sun switch (Lumis's "Golden sun"; on without Lumis).
+            // z: 0.21.0, the sun's style (Lumis's "Sun style"; Radiant without Lumis).
             GL20C.glUniform4f(u[14], AtmospheraConfig.airglow.get().floatValue(), AtmospheraConfig.starAmount.get().floatValue(),
-                    com.solarbiscuit.atmosphera.lib.world.SkySource.goldenSun() ? 1f : 0f, 0f);
+                    style == SunLook.Style.CLASSIC ? 0f : style == SunLook.Style.TEXTURED ? 3f : 1f, 0f);
+            SunLook.uniforms(sunRadius, 1f, SUN_SHAPE, SUN_TINT);
+            SunLook.drawnBy(Atmosphera.MOD_ID, frame);
+            GL20C.glUniform4fv(u[32], SUN_SHAPE);
+            GL20C.glUniform4fv(u[33], SUN_TINT);
             GL20C.glUniform4f(u[11], AtmospheraConfig.skySaturation.get().floatValue(),
                     (float) Math.toRadians(AtmospheraConfig.horizonBlend.get()), rain, thunder);
             float[] fog = RenderSystem.getShaderFogColor();
@@ -698,7 +707,7 @@ public final class SkyPass {
         multiScatterProgram = GlslPrograms.compile("Atmosphera sky multiple scattering", GlslPrograms.FULLSCREEN_VERTEX,
                 header + SkyGlsl.MULTISCATTER);
         skyViewProgram = GlslPrograms.compile("Atmosphera sky view", GlslPrograms.FULLSCREEN_VERTEX, header + SkyGlsl.SKYVIEW);
-        skyProgram = GlslPrograms.compile("Atmosphera sky", GlslPrograms.FULLSCREEN_VERTEX, header + SkyGlsl.SKY);
+        skyProgram = GlslPrograms.compile("Atmosphera sky", GlslPrograms.FULLSCREEN_VERTEX, header + ShaderLibrary.SUN + SkyGlsl.SKY);
         if (transmittanceProgram == 0 || multiScatterProgram == 0 || skyViewProgram == 0 || skyProgram == 0) {
             Atmosphera.LOGGER.error("[Atmosphera] Atmosphera sky is off: a sky program did not compile (see above)");
             release();
@@ -709,7 +718,7 @@ public final class SkyPass {
         skyU = com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(skyProgram, "u_Transmittance", "u_SkyView", "u_Noise", "u_PackSun", "u_PackMoon", "u_InvViewProj",
                 "u_SkyCam", "u_Sun", "u_Moon", "u_MoonPhase", "u_Stars", "u_Look", "u_Fog", "u_Time", "u_Look2",
                 "u_Map", "u_Fx", "u_Dog", "u_Pillar", "u_PillarCol", "u_Meteor", "u_Nebula0", "u_Nebula1", "u_Nebula2", "u_Neb", "u_NebFrame", "u_PackDisc", "u_Twinkle",
-                "u_MoonMap", "u_MoonInfo", "u_Photo", "u_PhotoV");
+                "u_MoonMap", "u_MoonInfo", "u_Photo", "u_PhotoV", "u_SunShape", "u_SunTint");
         eventsUploaded = false;
         transmittance = lut("Atmosphera sky transmittance", TRANS_W, TRANS_H, false);
         multiScatter = lut("Atmosphera sky multiple scattering", MS_SIZE, MS_SIZE, false);

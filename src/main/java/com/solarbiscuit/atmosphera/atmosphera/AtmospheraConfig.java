@@ -112,8 +112,9 @@ public final class AtmospheraConfig {
         horizonBlend = config.slider("horizon_blend", 6, 0, 20, 1, ChangeTier.LIVE, "Horizon haze",
                 "How far above the horizon (degrees) the sky fades into the fog color, so distant terrain meets the "
                         + "sky without a seam (biome fog from Atmospherics comes through).");
-        packSunMoon = config.toggle("pack_sun_moon", true, ChangeTier.LIVE, "Resource pack sun and moon",
-                "Use the resource pack's sun and moon textures instead of Atmosphera's own sun and moon.");
+        packSunMoon = config.toggle("pack_sun_moon", true, ChangeTier.LIVE, "Resource pack moon",
+                "Use the resource pack's moon texture instead of Atmosphera's own moon. For its sun: Lumis, Sun style, "
+                        + "Resource pack.");
         sunSize = config.percent("sun_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Sun size",
                 "100% is a disc 1.5 degrees across (the real sun is half that; vanilla's is far larger).");
         moonSize = config.percent("moon_size", 1.0, 0.25, 4.0, ChangeTier.LIVE, "Moon size",

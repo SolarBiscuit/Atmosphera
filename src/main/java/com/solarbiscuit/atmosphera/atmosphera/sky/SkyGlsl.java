@@ -267,7 +267,9 @@ final class SkyGlsl {
             uniform vec4 u_Stars;     // x brightness, y Milky Way, z/w cosine/sine of the celestial rotation
             uniform vec4 u_Look;      // x saturation, y horizon blend (radians), z rain, w thunder
             uniform vec4 u_Fog;       // rgb fog color (the game's, biome tinted), w pixel angle
-            uniform vec4 u_Look2;     // x airglow, y star amount, z 1 = golden sun (0.18.5: lib SkySource.goldenSun, Lumis's option)
+            uniform vec4 u_Look2;     // x airglow, y star amount, z the sun's style (0.21.0: lib SunLook): 0 classic, 1 its light, 3 the pack's sun.png too
+            uniform vec4 u_SunShape;  // 0.21.0: atmos_sunLight's radius, disc light, glare, reach
+            uniform vec4 u_SunTint;   // 0.21.0: its color, w 1 on the horizon
             uniform vec4 u_Map;       // 0.4.0: x 1 = draw the sky-view map (lib SkyView layout), z 1 = sky events
             // 0.18.0: what rain leaves of the sun, moon, stars and everything among them. From light rain up (0.4) the sky is
             // closed, as vanilla's is; a thin drizzle lets a little through. (Atmosphera's own cloud deck hid them until 0.17.20.)
@@ -514,7 +516,29 @@ final class SkyGlsl {
                 return sky_eclipse(col * 1.1, d, 1.0) + glowCol * glow * u_MoonPhase.y * (1.0 - 0.67 * total);
             }
 
-            // The sun, in display values: disc and corona tinted by the sun's transmittance (normalized), so a
+            // 0.21.0: the sun's light where a ray meets the sky (lib ShaderLibrary.SUN) and, in a, how much of the sky it takes the
+            // place of; disc 0: only the light round it; through: the share of its light that gets here. The pack's texture is drawn
+            // four times brighter than itself, through the same curve.
+            vec4 sky_radiantSun(vec3 dir, float disc, float through) {
+                float ang = length(dir - u_Sun.xyz);
+                through *= sky_open();
+                vec4 light = atmos_sunLight(ang, u_Fog.w, vec4(u_SunShape.x, u_Look2.z > 2.5 ? 0.0 : u_SunShape.y * disc * through,
+                        u_SunShape.z * through, u_SunShape.w), u_SunTint);
+                if (u_Look2.z > 2.5 && disc > 0.0 && ang < u_Sun.w * 3.0) {
+                    vec3 sunE = normalize(cross(abs(u_Sun.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), u_Sun.xyz));
+                    vec3 sunN = cross(u_Sun.xyz, sunE);
+                    vec2 d = vec2(dot(dir, sunE), dot(dir, sunN)) / sin(u_Sun.w * 2.0);
+                    if (all(lessThan(abs(d), vec2(1.0)))) {
+                        vec4 tex = textureLod(u_PackSun, d * 0.5 + 0.5, 0.0);
+                        vec3 pack = 1.0 - exp(-tex.rgb * tex.a * u_SunTint.rgb * (4.0 * min(u_SunShape.y / 12.0, 1.0) * through));
+                        light = max(light, vec4(pack, dot(pack, vec3(1.0 / 3.0))));
+                    }
+                }
+                // Half a step of the 8-bit picture, or the faint outer light would show as rings.
+                return max(light + vec4(vec3((atmos_ign(gl_FragCoord.xy) - 0.5) * step(0.0001, light.r) / 255.0), 0.0), 0.0);
+            }
+
+            // The classic sun, in display values: disc and corona tinted by the sun's transmittance (normalized), so a
             // setting sun stays orange instead of tonemapping to white. The glow beside it is the model's Mie lobe.
             vec3 sky_sun(vec3 dir, vec3 sunT) {
                 vec3 disc = vec3(0.0);
@@ -527,29 +551,14 @@ final class SkyGlsl {
                 float peak = max(sunT.r, max(sunT.g, sunT.b));
                 vec3 tint = sunT / max(peak, 1e-5);
                 float fade = smoothstep(0.0, 0.02, peak);
-                if (u_MoonPhase.z > 0.5) {
-                    // The resource pack's sun.png, at twice the disc's radius (vanilla's sun texture has a margin).
-                    vec3 sunE = normalize(cross(abs(u_Sun.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), u_Sun.xyz));
-                    vec3 sunN = cross(u_Sun.xyz, sunE);
-                    vec2 d = vec2(dot(dir, sunE), dot(dir, sunN)) / sin(rad * 2.0);
-                    if (all(lessThan(abs(d), vec2(1.0)))) {
-                        vec4 tex = textureLod(u_PackSun, d * 0.5 + 0.5, 0.0);
-                        disc = tex.rgb * tex.a * tint * fade;
-                    }
-                    return disc;
-                }
                 // Limb-darkened disc with an edge one pixel wide, and a small corona.
                 float x = clamp(ang / rad, 0.0, 1.0);
                 float mu = sqrt(max(0.0, 1.0 - x * x));
                 float edge = 1.0 - smoothstep(rad - u_Fog.w, rad + u_Fog.w, ang);
-                // 0.18.4 VU-1: white-gold at the center, gold at the limb, over the transmittance tint
-                // (docs/Research/Lumis/OH-SHINY-SUN-STUDY.md, "One design for the sun"; 0.18.2: white).
-                // 0.18.5: the golden sun switch (u_Look2.z) chooses it; off, the white disc and corona of 0.18.2.
-                vec3 gold = vec3(1.00, 0.80, 0.50);
-                vec3 limb = mix(vec3(1.0), mix(vec3(1.00, 0.97, 0.90), gold, pow(max(1.0 - mu, 0.0), 1.5)), u_Look2.z);
-                disc = tint * limb * (1.0 - 0.45 * (1.0 - mu)) * edge * fade;
+                // 0.21.0: the gold limb and glow of 0.18.4 are gone (LegacyCode/Atmosphera/0.20.2-golden-sun/); this is the disc of 0.18.2.
+                disc = tint * (1.0 - 0.45 * (1.0 - mu)) * edge * fade;
                 float corona = exp(-max(ang - rad, 0.0) / (rad * 0.7)) * 0.35 * (1.0 - edge);
-                return max(disc, tint * mix(vec3(1.0), gold, u_Look2.z) * corona * fade);
+                return max(disc, tint * corona * fade);
             }
 
             vec3 sky_saturate(vec3 c, float s) {
@@ -759,7 +768,13 @@ final class SkyGlsl {
                     // Below the horizon the sky carries on in the horizon color (the user's Atmospherics "sky wall"),
                     // darkening only slowly towards the void, so there is no edge to see under a terrain silhouette.
                     float voidDark = mix(1.0, 0.75, smoothstep(0.0, -0.43, dir.y));
-                    fragColor = vec4(hzC * voidDark, 1.0);
+                    vec3 under = hzC * voidDark;
+                    if (!mapMode && u_Look2.z > 0.5) {
+                        // The light round a sun near the horizon does not stop at it (seen where no land hides the void).
+                        vec4 sun = sky_radiantSun(dir, 0.0, smoothstep(-0.12, 0.0, dir.y) * 0.67);
+                        under = min(under * (1.0 - sun.a) + sun.rgb, 1.0);
+                    }
+                    fragColor = vec4(under, 1.0);
                     return;
                 }
                 vec3 sunT = sky_transmittance(u_SkyCam.x, u_Sun.y);
@@ -770,20 +785,8 @@ final class SkyGlsl {
                 // Linear light to the screen: exposure (raised in twilight, as eyes adapt), a soft shoulder, display
                 // gamma. Everything after this is in the game's display values (like the fog color).
                 vec3 col = pow(max(vec3(1.0) - exp(-lum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2));
-                if (!mapMode) {
+                if (!mapMode && u_Look2.z < 0.5) {
                     col = max(col, sky_sun(dir, sunT) * sky_open());
-                    if (u_Look2.z > 0.5 && u_SkyCam.y > -0.1) {
-                        // 0.18.4 VU-1: a soft glow round the sun (3.8 degrees), in the sun's tint warmed halfway to the
-                        // limb gold, on top of the model's Mie glow. 0.18.5: golden sun only, and without the second,
-                        // wide lobe (11.5 degrees, 0.06), a halo that never went away (LegacyCode/Atmosphera/0.18.4-halo/).
-                        float sa = acos(clamp(dot(dir, u_Sun.xyz), -1.0, 1.0));
-                        float glow = exp(-sa * sa * 111.4) * 0.30;
-                        if (glow > 0.002) {
-                            float sp = max(sunT.r, max(sunT.g, sunT.b));
-                            vec3 st = sunT / max(sp, 1e-5) * mix(vec3(1.0), vec3(1.00, 0.80, 0.50), 0.5);
-                            col += st * (glow * smoothstep(0.0, 0.02, sp) * (1.0 - u_Look.z)) * sky_open();
-                        }
-                    }
                 }
                 // 0.7.0: the occasional sights, all behind one uniform branch (nothing runs on an ordinary sky).
                 bool fx = !mapMode && u_Map.z > 0.5;
@@ -848,7 +851,14 @@ final class SkyGlsl {
                 // meets the sky without a seam. A smooth curve over the horizon blend angle.
                 float elev = dir.y;
                 float blend = 1.0 - smoothstep(0.0, max(u_Look.y, 1e-3), elev);
-                col = mix(col, hzC, blend * blend * (3.0 - 2.0 * blend));
+                blend = blend * blend * (3.0 - 2.0 * blend);
+                col = mix(col, hzC, blend);
+                if (!mapMode && u_Look2.z > 0.5) {
+                    // 0.21.0: over the haze on the horizon, which takes a third of it: a setting sun shines through the air
+                    // instead of fading into the fog color.
+                    vec4 sun = sky_radiantSun(dir, 1.0, 1.0 - 0.33 * blend);
+                    col = min(clamp(col, 0.0, 1.0) * (1.0 - sun.a) + sun.rgb, 1.0);
+                }
                 if (fx && u_Fx[0].w > 0.0 && dot(dir, u_Sun.xyz) > u_Time.y) {
                     // The green flash: the last sliver of the sun, its top edge, as it meets the horizon.
                     vec3 rel = (dir - u_Sun.xyz) / u_Sun.w;
