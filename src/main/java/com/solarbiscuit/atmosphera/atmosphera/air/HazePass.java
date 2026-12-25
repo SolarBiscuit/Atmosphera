@@ -28,7 +28,8 @@ import org.lwjgl.opengl.GL20C;
  * Distant haze (0.6.0 "Air"): aerial perspective over the terrain, LOD terrain (NeoVoxy/Voxy in the scene depth,
  * Distant Horizons through the lib's LodHost) and everything else that is not sky. One full-resolution pass at the
  * lib's CLOUDS stage: {@code scene * T + haze * (1 - T)}, with T falling with distance beyond 96
- * blocks (half at a couple of kilometers in clear weather, much nearer in rain), denser low down. The haze color is
+ * blocks (half at 2,600 blocks in clear weather with LODs out to 4,096, farther with a farther view (0.22.0), much nearer in rain),
+ * denser low down. The haze color is
  * the drawn sky's horizon in the view's direction (Atmosphera's sky-view table, so it glows towards the sun) mixed with
  * the fog color (the biome's air); without Atmosphera's sky, the fog color. Vanilla's fog still ends the render
  * distance; the haze reaches the far terrain vanilla fog never touches.
@@ -42,7 +43,39 @@ public final class HazePass {
     /** 0.14.2: the shared post-program holder (AtmospheraLib 0.11.0). */
     private static final com.solarbiscuit.atmosphera.lib.gpu.PostProgram PROGRAM = new com.solarbiscuit.atmosphera.lib.gpu.PostProgram(Atmosphera.LOGGER, "Atmosphera haze", "Atmosphera haze",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + HazePass.HAZE,
-            "u_Depth", "atmos_DhDepth", "u_SkyView", "u_InvViewProj", "u_Haze", "u_Sky", "u_FogCol", "u_Forward");
+            "u_Depth", "atmos_DhDepth", "u_SkyView", "u_InvViewProj", "u_Haze", "u_Sky", "u_FogCol", "u_Forward", "u_Limit");
+
+    /** 0.22.0: whether the haze stretches with the LODs' reach. */
+    public enum Reach {
+        VIEW("View distance"), FIXED("Fixed");
+
+        private final String label;
+
+        Reach(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return this.label;
+        }
+    }
+
+    /** The distance at which half the light is lost in clear air, before 0.22.0 for every view distance. */
+    private static final float HALF = 2600f;
+    /** The LOD reach (blocks) at which the stretched haze is the fixed one: NeoVoxy at 256 chunks. */
+    private static final float HALF_AT = 4096f;
+
+    /** 0.22.0: that distance for a LOD reach (0: none or unknown); a shorter view than {@link #HALF_AT} is no hazier than before. */
+    static float halfDistance(Reach reach, float lodFar) {
+        return reach == Reach.FIXED || !(lodFar > 0f) ? HALF : HALF * Math.max(1f, Math.min(16f, lodFar / HALF_AT));
+    }
+
+    /** 0.22.0: the most of the land the haze may hide: the option in clear air, all of it in thick weather. */
+    static float limit(float option, float weather) {
+        float w = Math.max(0f, Math.min(1f, weather));
+        return Math.max(0.05f, Math.min(1f, option + (1f - option) * w));
+    }
 
     private HazePass() {
     }
@@ -112,10 +145,17 @@ public final class HazePass {
         float rain = Wetness.now(level, partial);
         float whiteout = AirFog.whiteout();
         // Distance (beyond the start) at which half the light is lost.
-        float half = 2600f / Math.max(0.05f, amount * AirFog.hazeScale() * AirFog.stormHazeScale(rain))
-                * (1f - 0.55f * rain - 0.15f * thunder) * AirFog.whiteoutDistance(whiteout);
-        int dh = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
+        float sandFog = AtmospheraConfig.sandFog.get().floatValue();
+        float rainHaze = AtmospheraConfig.rainHaze.get().floatValue();
         float lodFar = LodHost.farDistance(frame);
+        float clear = halfDistance(AtmospheraConfig.hazeReach.get(), lodFar);
+        // 0.22.0: weather closes in to a distance of its own, not to a share of a far view: rain is as thick on every view distance.
+        float weather = Math.min(1f, Math.max(Math.max(rain * rainHaze, AirFog.sandstorm(rain) * sandFog), whiteout));
+        float base = clear + (Math.min(clear, HALF) - clear) * weather;
+        float half = base / Math.max(0.05f, amount * AirFog.hazeScale() * (1f + (AirFog.stormHazeScale(rain) - 1f) * sandFog))
+                * Math.max(0.1f, 1f - (0.55f * rain + 0.15f * thunder) * rainHaze) * AirFog.whiteoutDistance(whiteout);
+        float limit = limit(AtmospheraConfig.hazeLimit.get().floatValue(), weather);
+        int dh = AtmospheraConfig.lodDepth.get() ? LodHost.depthTexture(frame) : 0;
         GlStateSnapshot saved = GlStateSnapshot.save();
         try {
             if (!RenderTargets.bindColorOnly(scene)) {
@@ -138,6 +178,7 @@ public final class HazePass {
             GL20C.glUniform4f(PROGRAM.u(6), fog[0], fog[1], fog[2], Math.min(1f, whiteout));
             var look = mc.gameRenderer.getMainCamera().getLookVector();
             GL20C.glUniform4f(PROGRAM.u(7), look.x(), look.y(), look.z(), lodFar);
+            GL20C.glUniform1f(PROGRAM.u(8), limit);
             GL11C.glEnable(GL11C.GL_BLEND);
             GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
             GlslPrograms.drawFullscreen();
@@ -170,6 +211,7 @@ public final class HazePass {
             uniform vec4 u_Sky;      // x sun azimuth, y horizon elevation, z camera y, w 1 = DH depth bound
             uniform vec4 u_FogCol;   // rgb fog color (the biome's air), w whiteout 0..1 (0.20.1)
             uniform vec4 u_Forward;  // xyz camera look direction, w LOD reach (blocks, 0 unknown; 0.16.2)
+            uniform float u_Limit;   // the most the haze may hide, 0..1 (0.22.0)
             in vec2 v_Uv;
             out vec4 fragColor;
 
@@ -201,7 +243,8 @@ public final class HazePass {
                 // Denser low down: the average height along the ray, a 900-block scale height above the sea.
                 float midY = u_Sky.z + dir.y * dist * 0.5;
                 float density = exp(-max(midY - 63.0, 0.0) / 900.0);
-                float T = exp(-0.6931472 * (dist - u_Haze.y) / u_Haze.x * density);
+                // 0.22.0: up to the limit and no further, without a corner: as thick as ever close by, so far mountains keep an outline.
+                float T = 1.0 - u_Limit * (1.0 - exp(-0.6931472 * (dist - u_Haze.y) / u_Haze.x * density / u_Limit));
                 if (u_Forward.w > 0.0) {
                     // 0.16.2 (NV-3): the LOD terrain's far edge fades into the haze over its last tenth.
                     float flatDist = dist * length(dir.xz);

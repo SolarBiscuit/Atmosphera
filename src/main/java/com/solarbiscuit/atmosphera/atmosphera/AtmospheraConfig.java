@@ -10,9 +10,13 @@ public final class AtmospheraConfig {
     public static AtmosConfig.FeatureSwitch air;
     public static AtmosOption<Double> biomeFog;
     public static AtmosOption<Double> haze;
-    public static AtmosOption<Boolean> weatherFog;
+    public static AtmosOption<com.solarbiscuit.atmosphera.atmosphera.air.HazePass.Reach> hazeReach;
+    public static AtmosOption<Double> hazeLimit;
+    public static AtmosOption<Double> rainFog;
+    public static AtmosOption<Double> rainHaze;
+    public static AtmosOption<Double> sandFog;
     public static AtmosOption<Double> whiteout;
-    public static AtmosOption<Boolean> morningMist;
+    public static AtmosOption<Double> dawnMist;
     public static AtmosConfig.FeatureSwitch sky;
     public static AtmosOption<Double> skyBrightness;
     public static AtmosOption<Double> skySaturation;
@@ -80,12 +84,24 @@ public final class AtmospheraConfig {
                 "How strongly biomes color and thicken the fog. 0% leaves the game's fog.");
         haze = config.percent("haze", 1.0, 0.0, 3.0, ChangeTier.LIVE, "Distant haze",
                 "How hazy far terrain and LODs look. 0% turns the haze off.");
-        weatherFog = config.toggle("weather_fog", true, ChangeTier.LIVE, "Weather fog",
-                "Rain and storms draw the fog in and gray it.");
+        // 0.22.0: the haze's curve was the same 2,600 blocks for every view distance.
+        hazeReach = config.choice("haze_reach", com.solarbiscuit.atmosphera.atmosphera.air.HazePass.Reach.VIEW, ChangeTier.LIVE, "Haze distance",
+                "View distance: the haze stretches with how far the LODs reach (NeoVoxy, Voxy, Distant Horizons), so a farther view is "
+                        + "really seen. Up to 256 chunks, and with Fixed, half the light is lost after 2,600 blocks.");
+        hazeLimit = config.percent("haze_limit", 0.85, 0.3, 1.0, ChangeTier.LIVE, "Thickest haze",
+                "How much of the farthest land clear air may hide, so mountains keep an outline. Rain, sandstorms and blizzards may hide "
+                        + "it all, and the edge of the LODs always fades out.");
+        // 0.22.0 (AR-22): one percentage for each kind of weather fog; it was the switch weather_fog for the first and the third.
+        rainFog = config.percent("rain_fog", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Rain and storm fog",
+                "How much rain and thunder draw the fog in and gray it. 0% turns it off.");
+        rainHaze = config.percent("rain_haze", 0.5, 0.0, 1.5, ChangeTier.LIVE, "Distant haze in rain",
+                "How much rain and thunder thicken the distant haze. 0% leaves it as in clear weather.");
+        sandFog = config.percent("sand_fog", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Sandstorm fog",
+                "How much a sandstorm tints the fog and draws it in. 0% turns it off.");
         whiteout = config.percent("whiteout", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Blizzard whiteout",
                 "How much heavy snow and blizzards whiten the fog and draw it in, with Stratos's snow. 0% turns it off.");
-        morningMist = config.toggle("morning_mist", true, ChangeTier.LIVE, "Dawn mist",
-                "Mist low over water and wet ground around sunrise, lifting as the sun climbs.");
+        dawnMist = config.percent("dawn_mist", 1.0, 0.0, 1.5, ChangeTier.LIVE, "Dawn mist",
+                "Mist low over water and wet ground around sunrise, lifting as the sun climbs. 0% turns it off.");
 
         // 0.16.2: was distant_horizons_depth (renamed in the file by Atmosphera.renameLodDepth). 0.18.0: still the key
         // view.lod_depth, so a saved choice stays, but shown with the fog.

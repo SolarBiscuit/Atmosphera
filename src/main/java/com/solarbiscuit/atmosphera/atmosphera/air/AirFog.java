@@ -266,14 +266,16 @@ public final class AirFog {
         float red = event.getRed() + (tintR * brightness(event) - event.getRed()) * a;
         float green = event.getGreen() + (tintG * brightness(event) - event.getGreen()) * a;
         float blue = event.getBlue() + (tintB * brightness(event) - event.getBlue()) * a;
-        if (AtmospheraConfig.weatherFog.get()) {
+        float rainFog = AtmospheraConfig.rainFog.get().floatValue();
+        float sandFog = AtmospheraConfig.sandFog.get().floatValue();
+        if (rainFog > 0f || sandFog > 0f) {
             // Rain and thunder gray the fog (towards its own brightness).
             float partial = (float) event.getPartialTick();
             float wetNow = Wetness.now(level, partial);
-            float gray = 0.5f * wetNow + 0.2f * level.getThunderLevel(partial);
+            float gray = Math.min(1f, (0.5f * wetNow + 0.2f * level.getThunderLevel(partial)) * rainFog);
             float l = 0.3f * red + 0.59f * green + 0.11f * blue;
             // 0.12.0: in a sandstorm the fog turns the storm profile's sand color instead of gray.
-            float sand = sandstorm(wetNow);
+            float sand = Math.min(1f, sandstorm(wetNow) * sandFog);
             float bright = brightness(event);
             red += (l - red) * gray * (1f - sand);
             green += (l - green) * gray * (1f - sand);
@@ -318,22 +320,24 @@ public final class AirFog {
         }
         float partial = (float) event.getPartialTick();
         float scale = 1f + (distance - 1f) * AtmospheraConfig.biomeFog.get().floatValue();
-        if (AtmospheraConfig.weatherFog.get()) {
-            float wetNow = Wetness.now(level, partial);
-            scale *= 1f - 0.35f * wetNow - 0.2f * level.getThunderLevel(partial);
+        float wetNow = Wetness.now(level, partial);
+        scale *= 1f - (0.35f * wetNow + 0.2f * level.getThunderLevel(partial)) * AtmospheraConfig.rainFog.get().floatValue();
+        float sandFog = AtmospheraConfig.sandFog.get().floatValue();
+        if (sandFog > 0f) {
             // 0.12.0: a sandstorm closes the fog in to the storm profile's distance.
-            scale *= 1f + (stormFog - 1f) * sandstorm(wetNow);
+            scale *= Math.max(0.05f, 1f + (stormFog - 1f) * Math.min(1.5f, sandstorm(wetNow) * sandFog));
             // 0.18.7: Stratos then leaves the distance to this fog (one haze, not two).
-            SandSignal.setFogShare(AtmosClient.frame(), profileShare());
+            SandSignal.setFogShare(AtmosClient.frame(), profileShare() * Math.min(1f, sandFog));
         }
         // 0.20.1: an option of its own, so it does not follow "Weather fog". The share: one haze, as with the sand.
         scale *= whiteoutDistance(whiteout());
         SnowSignal.setFogShare(AtmosClient.frame(), AtmospheraConfig.whiteout.get().floatValue());
-        if (AtmospheraConfig.morningMist.get()) {
+        float mistOption = AtmospheraConfig.dawnMist.get().floatValue();
+        if (mistOption > 0f) {
             // Dawn mist: from just before sunrise until the sun is about 20 degrees up, low over wet ground.
             float dawn = dawn(level.getDayTime());
             float low = 1f - smoothstep(64f, 110f, (float) camera.getPosition().y);
-            float m = dawn * low * wet * Math.min(1.5f, mist);
+            float m = dawn * low * wet * Math.min(1.5f, mist) * mistOption;
             mistNow = Math.min(1f, m);
             scale *= 1f - 0.6f * Math.min(1f, m);
         } else {

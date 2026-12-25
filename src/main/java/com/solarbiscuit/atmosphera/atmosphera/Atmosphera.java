@@ -28,6 +28,7 @@ public final class Atmosphera {
         convertStarAmount();
         convertSkyBrightness();
         renameLodDepth();
+        convertFogSwitches();
         // 0.19.0 (ATMOS-011): what names client classes is in a class of its own, which a server never loads
         AtmospheraClient.init(FMLJavaModLoadingContext.get().getModEventBus());
     }
@@ -46,6 +47,19 @@ public final class Atmosphera {
             LOGGER.info("[Atmosphera] Atmosphera 0.16.2 renamed the option {} to {} (same value).",
                     change.before(), change.after());
         }
+    }
+
+    /**
+     * 0.22.0 (AR-22): the switches {@code weather_fog} and {@code morning_mist} are percentages now. Off stays off: weather fog off means
+     * no rain fog and no sandstorm fog, as the one switch meant.
+     */
+    private static void convertFogSwitches() {
+        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "rain_fog", "air",
+                java.util.regex.Pattern.compile("(?m)^(\\s*)(weather_fog\\s*=\\s*(?:true|false))"),
+                old -> old.endsWith("true") ? "rain_fog = 1.0" : "rain_fog = 0.0\n\tsand_fog = 0.0", LOGGER, "weather fog option");
+        com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "dawn_mist", "air",
+                java.util.regex.Pattern.compile("(?m)^(\\s*)(morning_mist\\s*=\\s*(?:true|false))"),
+                old -> old.endsWith("true") ? "dawn_mist = 1.0" : "dawn_mist = 0.0", LOGGER, "dawn mist option");
     }
 
     /**
