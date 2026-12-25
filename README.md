@@ -22,7 +22,8 @@ the stars, the moon and the nebulae.
 ### Sky
 - **Its own sky:** light scattering, sunsets and twilight, the sun and moon, stars with twinkle, the Milky Way and
   airglow. Stars have separate amount, brightness, twinkle and speed options.
-- **Golden sun:** the sun's disc and glow follow Lumis's "Golden sun" switch.
+- **A real sun:** white-hot, with light round it that turns gold as it sinks. Lumis's "Sun style" also offers a golden sun, the
+  resource pack's own and a plain disc.
 - **Moon:** NASA's Lunar Reconnaissance Orbiter map of the near side on a sphere, with Lommel-Seeliger shading and
   earthshine.
 - **Night photos:** night-sky styles from photographs.
@@ -42,7 +43,7 @@ Every player on a server sees the same events on the same night. The settings ha
 ### Air
 - **Biome fog** color and distance from data files in `assets/atmosphera/air` (resource packs can replace them).
 - **Weather fog**, and mist at dawn over water and wet ground.
-- **Distant haze** over terrain and LODs.
+- **Distant haze** over terrain and LODs that thins out with a longer view, and a percentage for each kind of weather fog.
 - **Sandstorm air** in deserts and badlands, in step with Stratos's sandstorms.
 - It defers to Atmospherics while that is installed.
 
@@ -59,7 +60,7 @@ Every player on a server sees the same events on the same night. The settings ha
 - Minecraft **1.20.1** with Forge **47.x**
 - [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.0** or newer
 - An Embeddium-based terrain renderer (developed and tested with Xenon 0.3.31)
-- Optional: Torrente (reflections), Lumis (nebula light, golden sun switch), Stratos (weather kinds and sandstorms)
+- Optional: Torrente (reflections), Lumis (nebula light, sun style), Stratos (weather kinds and sandstorms)
 
 ## License
 **All Rights Reserved.** Copyright (C) 2026 SolarBiscuit. The source is public so it can be read. Unmodified jars may be
