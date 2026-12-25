@@ -67,6 +67,12 @@ public final class CloudBuilder {
     private long cellX;
     private long cellZ;
     private float meanCover;
+    private float highest;
+
+    /** The top of the last map's highest cloud, 0..1 of the deck's thickness: above it there is nothing to look for. */
+    public float highest() {
+        return highest;
+    }
 
     /** The mean cover of the last map, 0..1. */
     public float meanCover() {
@@ -216,6 +222,7 @@ public final class CloudBuilder {
 
     private void combine(ByteBuffer out) {
         double sum = 0.0;
+        float most = 0f;
         for (int j = 0; j < SIZE; j++) {
             // the climate's fields on this row of cells, still at their nodes along x
             int nz = j / NODE + MARGIN;
@@ -249,6 +256,9 @@ public final class CloudBuilder {
                 float high = lerp(heapTop, Math.max(heapTop, lerp(row[nx + 2], row[nx + 7], fx)), sheet);
                 float wet = lerp(row[nx + 3], row[nx + 8], fx);
                 sum += c;
+                if (c > 0.04f && high > most) {
+                    most = high;
+                }
                 int at = (outRow + (int) (cellX + i & SIZE - 1)) * 4;
                 out.put(at, (byte) (int) (c * 255f + 0.5f));
                 out.put(at + 1, (byte) (int) (clamp01(kind) * 255f + 0.5f));
@@ -257,5 +267,6 @@ public final class CloudBuilder {
             }
         }
         meanCover = (float) (sum / (SIZE * SIZE));
+        highest = clamp01(most + 0.01f);
     }
 }

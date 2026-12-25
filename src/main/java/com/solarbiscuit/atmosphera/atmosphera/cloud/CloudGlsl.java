@@ -1,25 +1,423 @@
 package com.solarbiscuit.atmosphera.atmosphera.cloud;
 
-/** The clouds' GLSL (0.23.0): the one way to read the cloud map, and the flat view of it for tests. */
+/**
+ * The clouds' GLSL. {@link #MAP} is the one way to read the cloud map and {@link #DENSITY} the one place that says where
+ * there is cloud: the sun map, the dome and the near march all call them, so shadows, light and shapes agree.
+ * Quality changes the number of steps and cells, never these functions.
+ * <p>
+ * Places are in blocks from the pass's own <em>middle</em>: the camera, or the point a dome is drawn from. Heights
+ * {@code y} are 0..1 of the deck.
+ */
 public final class CloudGlsl {
     private CloudGlsl() {
     }
 
     /**
-     * {@code cloud_map(rel)}: cover, type, top height (0..1 of the deck) and rain over a place, given in blocks from the
-     * camera. Every pass reads the sky through this, so they agree. Outside the reach there is no cloud.
+     * {@code cloud_map(rel)}: cover, type, top height (0..1 of the deck) and rain over a place. Outside the reach there is
+     * no cloud.
      */
     public static final String MAP = """
             uniform sampler2D u_CloudFrom;
             uniform sampler2D u_CloudTo;
-            uniform vec4 u_CloudMap;   // xy the camera's place in the map (0..1), z mix, w 1 / map size in blocks
-            uniform vec4 u_CloudDeck;  // x the clouds' base over the camera, y the deck's thickness, z reach, w 1 / fade width
+            uniform vec4 u_CloudMap;   // xy the middle's place in the map (0..1), z mix, w 1 / map size in blocks
+            uniform vec4 u_CloudDeck;  // x the clouds' base over the middle, y the deck's thickness, z reach, w the highest cloud's top (0..1)
 
             vec4 cloud_map(vec2 rel) {
                 vec2 uv = u_CloudMap.xy + rel * u_CloudMap.w;
                 vec4 m = mix(textureLod(u_CloudFrom, uv, 0.0), textureLod(u_CloudTo, uv, 0.0), u_CloudMap.z);
-                m.r *= clamp((u_CloudDeck.z - length(rel)) * u_CloudDeck.w, 0.0, 1.0);
+                m.r *= clamp((u_CloudDeck.z - length(rel)) / 900.0, 0.0, 1.0);
                 return m;
+            }
+            """;
+
+    /**
+     * {@code cloud_density(rel, y, m, fine)}: how much of the light one block of cloud takes, over a place whose map reading
+     * is {@code m}. {@code fine}: the width in blocks the caller can show; finer billows are left out.
+     */
+    public static final String DENSITY = """
+            uniform sampler3D u_CloudShape;
+            uniform sampler3D u_CloudDetail;
+            uniform vec4 u_CloudAir;   // xyz the middle's place in the noise (repeats), w the thickest cloud's density a block
+
+            const float CLOUD_SHAPE = 1.0 / 640.0;  // blocks after which the billows repeat; the detail eight times as often
+
+            // The share of a column's cloud there can be at this height: a flat base, a body and a rounded top.
+            float cloud_body(float y, vec4 m) {
+                float q = y / max(m.b, 0.03);
+                if (q >= 1.0 || y <= 0.0) {
+                    return 0.0;
+                }
+                float heap = clamp(m.g * 2.0, 0.0, 1.0);  // 0 a sheet, 1 a heap
+                float base = smoothstep(0.0, mix(0.2, 0.08, heap), q);
+                return m.r * base * (1.0 - pow(q, mix(2.0, 3.0, heap)));
+            }
+
+            // After cloud_density has found nothing: how close it came to a cloud there, below 0 and larger for closer.
+            float cloud_miss;
+
+            float cloud_density(vec3 rel, float y, vec4 m, float fine) {
+                float body = cloud_body(y, m);
+                if (body <= 0.004) {
+                    float q = y / max(m.b, 0.03);
+                    cloud_miss = 0.2 * m.r - 1.0 - max(0.0, max(q - 1.0, -q));
+                    return 0.0;
+                }
+                vec3 at = rel * CLOUD_SHAPE + u_CloudAir.xyz;
+                float n = textureLod(u_CloudShape, at, log2(max(fine * CLOUD_SHAPE * 128.0, 1.0))).r;
+                float d = body + (n - 1.0) * 0.8;
+                if (d <= 0.0) {
+                    cloud_miss = d;
+                    return 0.0;
+                }
+                cloud_miss = 0.0;
+                if (fine < 16.0) {
+                    // heads on the crown, wisps at the base, and only where the cloud is thin
+                    float w = textureLod(u_CloudDetail, at * 8.0, log2(max(fine * CLOUD_SHAPE * 256.0, 1.0))).r;
+                    w = mix(w, 1.0 - w, clamp(y / max(m.b, 0.03) * 4.0, 0.0, 1.0));
+                    d -= w * 0.3 * (1.0 - smoothstep(0.0, 0.5, d)) * (1.0 - smoothstep(8.0, 16.0, fine));
+                }
+                return clamp(d * 3.5, 0.0, 1.0) * u_CloudAir.w * (1.0 + m.a);
+            }
+            """;
+
+    /**
+     * The sun map: over each place on the deck's base, how much light is left at four heights of the ray that ends there.
+     * {@code cloud_sun(rel, y)}: the optical depth between a point and the sun (or moon).
+     */
+    public static final String SUN = """
+            uniform sampler2D u_CloudSun;
+            uniform vec4 u_CloudRay;   // xy blocks a ray of the light moves sideways from the deck's top to its base, z its length
+
+            float cloud_sun(vec2 rel, float y) {
+                vec4 s = textureLod(u_CloudSun, u_CloudMap.xy + (rel + u_CloudRay.xy * y) * u_CloudMap.w, 0.0);
+                float h = clamp(y, 0.0, 1.0) * 4.0;
+                float left = h < 1.0 ? mix(s.r, s.g, h) : h < 2.0 ? mix(s.g, s.b, h - 1.0) : h < 3.0 ? mix(s.b, s.a, h - 2.0)
+                        : mix(s.a, 1.0, h - 3.0);
+                return -4.0 * log(max(left, 0.004));
+            }
+            """;
+
+    /** Draws the sun map: down every ray of the light in sixteen steps. */
+    public static final String SUN_DRAW = """
+            uniform vec4 u_CloudRay;
+            in vec2 v_Uv;
+            out vec4 fragColor;
+
+            void main() {
+                // the place on the base this cell stands for, in the copy of the map nearest to the middle
+                vec2 foot = (fract(v_Uv - u_CloudMap.xy + 0.5) - 0.5) / u_CloudMap.w;
+                float step = u_CloudRay.z / 16.0;
+                float depth = 0.0;
+                vec4 left = vec4(1.0);
+                for (int i = 15; i >= 0; i--) {
+                    float y = (float(i) + 0.5) / 16.0;
+                    vec3 at = vec3(foot - u_CloudRay.xy * y, 0.0).xzy;
+                    vec4 m = cloud_map(at.xz);
+                    at.y = u_CloudDeck.x + y * u_CloudDeck.y;
+                    depth += cloud_density(at, y, m, 24.0) * step;
+                    if (i % 4 == 0) {
+                        left[i / 4] = exp(-0.25 * depth);
+                    }
+                }
+                fragColor = left;
+            }
+            """;
+
+    /**
+     * Directions on the dome: half a sphere (up or down) or all of it on a square, about the same size of cell everywhere.
+     * Distances are kept in a byte as steps of 2%.
+     */
+    public static final String DOME = """
+            vec3 dome_dir(vec2 uv, float side) {
+                vec2 q = uv * 2.0 - 1.0;
+                if (side > 1.5) {
+                    float y = 1.0 - abs(q.x) - abs(q.y);
+                    if (y < 0.0) {
+                        q = (1.0 - abs(q.yx)) * vec2(q.x < 0.0 ? -1.0 : 1.0, q.y < 0.0 ? -1.0 : 1.0);
+                    }
+                    return normalize(vec3(q.x, y, q.y));
+                }
+                vec2 p = vec2(q.x + q.y, q.x - q.y) * 0.5;
+                return normalize(vec3(p.x, (1.0 - abs(p.x) - abs(p.y)) * (side > 0.5 ? -1.0 : 1.0), p.y));
+            }
+
+            vec2 dome_uv(vec3 dir, float side) {
+                vec2 p = dir.xz / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+                if (side > 1.5) {
+                    if (dir.y < 0.0) {
+                        p = (1.0 - abs(p.yx)) * vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+                    }
+                    return p * 0.5 + 0.5;
+                }
+                return vec2(p.x + p.y, p.x - p.y) * 0.5 + 0.5;
+            }
+
+            float dome_pack(float dist) {
+                return clamp(log2(max(dist, 48.0) / 48.0) / 7.5, 0.0, 1.0);
+            }
+
+            float dome_dist(float packed) {
+                return 48.0 * exp2(packed * 7.5);
+            }
+            """;
+
+    /**
+     * {@code cloud_march(dir, start, end, steps, cell)}: the light a ray collects between two distances. Returns light
+     * from the sun, light from the sky, what is still seen through, and the distance of what is seen.
+     */
+    public static final String MARCH = """
+            uniform vec4 u_CloudLight;  // xyz towards the sun or moon, w 1 / the curve's radius: far clouds sink to the horizon
+
+            // Height over the middle that a point on the ray has for the deck.
+            float cloud_rise(float t, float up) {
+                return t * up + t * t * 0.5 * u_CloudLight.w;
+            }
+
+            // Where the ray is between the deck's base and its highest cloud: near and far distance, far < near when nowhere.
+            vec2 cloud_span(float up) {
+                float k = 0.5 * u_CloudLight.w;
+                float low = u_CloudDeck.x;
+                float high = low + u_CloudDeck.y * u_CloudDeck.w;
+                float a = up * up + 4.0 * k * low;
+                float b = up * up + 4.0 * k * high;
+                if (b < 0.0) {
+                    return vec2(1.0, 0.0);
+                }
+                float highNear = (-up - sqrt(b)) / (2.0 * k);
+                float highFar = (-up + sqrt(b)) / (2.0 * k);
+                float lowNear = a < 0.0 ? 1e9 : (-up - sqrt(a)) / (2.0 * k);
+                float lowFar = a < 0.0 ? 1e9 : (-up + sqrt(a)) / (2.0 * k);
+                if (low > 0.0) {
+                    return vec2(lowFar, highFar);                               // from below
+                }
+                if (high < 0.0) {
+                    return up < 0.0 ? vec2(highNear, min(lowNear, highFar)) : vec2(1.0, 0.0);  // from above
+                }
+                return vec2(0.0, lowNear > 0.0 ? min(lowNear, highFar) : highFar);  // from inside
+            }
+
+            // Sunlight, skylight, what is still seen of the sky behind, and the distance: the cloud's, or of the place where a ray that
+            // meets none comes closest to one, so that the distance does not jump at a cloud's edge (the composite moves clouds by it).
+            vec4 cloud_march(vec3 dir, float start, float end, int steps, float cell) {
+                float seen = 1.0;
+                float sun = 0.0;
+                float sky = 0.0;
+                float far = 0.0;
+                float weight = 0.0;
+                float t = start;
+                float miss = -1e9;
+                float missed = end;
+                float jump = 0.0;
+                int finer = 0;
+                bool inside = false;
+                for (int i = 0; i < steps && t < end && seen > 0.02; i++) {
+                    vec3 at = dir * t;
+                    at.y = cloud_rise(t, dir.y);
+                    float y = (at.y - u_CloudDeck.x) / u_CloudDeck.y;
+                    vec4 m = cloud_map(at.xz);
+                    float fine = max(t * cell, 2.0);
+                    float stride = clamp(t * 0.014, 5.0, 32.0);
+                    float d = cloud_density(at, y, m, fine);
+                    if (d <= 0.0) {
+                        if (m.r > 0.004 && cloud_miss > miss) {
+                            miss = cloud_miss;
+                            missed = t;
+                        }
+                        if (finer > 0) {
+                            finer--;
+                        } else {
+                            inside = false;
+                            // longer where no cloud can be: under a cover of 0.05 the noise makes none
+                            jump = m.r <= 0.05 ? max(stride * 2.5, 24.0) : stride * 1.25;
+                        }
+                        t += jump;
+                        continue;
+                    }
+                    if (!inside && jump > 0.0) {
+                        // the edge lies behind: three finer steps look for it, and end where this one is
+                        inside = true;
+                        t -= jump * 0.75;
+                        jump *= 0.25;
+                        finer = 3;
+                        continue;
+                    }
+                    inside = true;
+                    finer = 0;
+                    float length = min(clamp(0.45 / d, 5.0, stride), end - t);
+                    // the billow between this point and the light, then what the sun map knows of the rest of the way
+                    vec3 toward = u_CloudLight.xyz * 14.0;
+                    float beside = cloud_density(at + toward, y + toward.y / u_CloudDeck.y, m, fine * 1.5);
+                    float depth = (d * 0.35 + beside * 0.65) * 22.0
+                            + cloud_sun(at.xz + toward.xz * 2.0, y + 2.0 * toward.y / u_CloudDeck.y);
+                    float lit = 0.62 * exp(-depth) + 0.27 * exp(-0.3 * depth) + 0.11 * exp(-0.07 * depth);
+                    float open = mix(0.42, 1.0, smoothstep(0.0, 1.0, y / max(m.b, 0.05))) * (1.0 - 0.45 * m.a);
+                    open *= 1.0 - 0.35 * clamp(beside / u_CloudAir.w, 0.0, 1.0);
+                    float part = seen * (1.0 - exp(-d * length));
+                    sun += part * lit;
+                    sky += part * open;
+                    far += part * t;
+                    weight += part;
+                    seen *= exp(-d * length);
+                    t += length;
+                    jump = 0.0;
+                }
+                return vec4(sun, sky, seen <= 0.02 ? 0.0 : seen, weight > 0.0 ? far / weight : missed);
+            }
+            """;
+
+    /** Draws a part of a dome: every cell a direction from its middle, everything farther than the near march. */
+    public static final String DOME_DRAW = """
+            uniform vec4 u_Dome;   // x side, y steps, z where it begins (blocks), w a cell's width at distance 1
+            in vec2 v_Uv;
+            out vec4 fragColor;
+
+            void main() {
+                vec3 dir = dome_dir(v_Uv, u_Dome.x);
+                vec2 span = cloud_span(dir.y);
+                float start = max(span.x, u_Dome.z);
+                float end = min(span.y, u_CloudDeck.z);
+                if (end <= start) {
+                    fragColor = vec4(0.0, 0.0, 0.0, dome_pack(span.y > span.x ? min(span.x, 8000.0) : 8000.0));
+                    return;
+                }
+                vec4 c = cloud_march(dir, start, end, int(u_Dome.y), u_Dome.w);
+                // square roots: thin clouds get most of the byte's steps
+                fragColor = vec4(sqrt(clamp(c.xy, 0.0, 1.0)), sqrt(1.0 - c.z), dome_pack(c.w));
+            }
+            """;
+
+    /**
+     * The clouds round the camera, at a quarter or half of the picture's size: every ray from the camera to the edge of the ball that the
+     * dome leaves out, or to the land in front of it. In a dome's units, without the distance.
+     */
+    public static final String NEAR_DRAW = """
+            uniform sampler2D u_Depth;
+            uniform mat4 u_InvViewProj;
+            uniform vec4 u_Near;   // xyz camera minus the dome's middle, w the ball's radius
+            uniform vec2 u_NearCell;  // x steps, y a cell's width at distance 1
+            in vec2 v_Uv;
+            out vec4 fragColor;
+
+            void main() {
+                vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
+                vec3 dir = normalize(far.xyz / far.w);
+                vec2 span = cloud_span(dir.y);
+                float b = dot(u_Near.xyz, dir);
+                float end = min(span.y, sqrt(max(b * b - dot(u_Near.xyz, u_Near.xyz) + u_Near.w * u_Near.w, 0.0)) - b);
+                float depth = textureLod(u_Depth, v_Uv, 0.0).r;
+                if (depth < 1.0) {
+                    vec4 rel = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                    end = min(end, length(rel.xyz / rel.w));
+                }
+                float start = max(span.x, 0.5);
+                if (end <= start) {
+                    fragColor = vec4(0.0);
+                    return;
+                }
+                vec4 c = cloud_march(dir, start, end, int(u_NearCell.x), u_NearCell.y);
+                fragColor = vec4(sqrt(clamp(c.xy, 0.0, 1.0)), sqrt(1.0 - c.z), 0.0);
+            }
+            """;
+
+    /**
+     * {@code cloud_light(c, dir, light)}: the display color of collected light {@code c} (sun, sky, seen through), with
+     * the glow round the sun. {@code cloud_air(dist)}: what the air in front leaves of a cloud. A far cloud fades into the
+     * sky already drawn behind it, so its haze has the sky's color, whoever drew the sky.
+     */
+    public static final String LOOK = """
+            uniform vec4 u_CloudSunColor;  // rgb light of the sun or moon on the clouds, w exposure
+            uniform vec4 u_CloudSkyColor;  // rgb light of the sky on them, w strength of the bright rim
+            uniform float u_CloudHaze;     // 1 / the distance at which the air hides 63%
+
+            float cloud_air(float dist) {
+                return exp(-dist * u_CloudHaze);
+            }
+
+            vec3 cloud_light(vec3 c, vec3 dir, vec3 light) {
+                float to = dot(dir, light);
+                float thin = c.z;
+                // thin cloud passes the light on forwards, thick cloud spreads it evenly
+                float rim = 0.9 * pow(max(to, 0.0), 6.0) + 2.6 * pow(max(to, 0.0), 48.0) + 6.0 * pow(max(to, 0.0), 500.0);
+                float phase = 0.82 + 0.18 * to * to + rim * u_CloudSkyColor.w * (0.22 + 0.78 * thin);
+                float share = max(1.0 - thin, 1e-4);
+                vec3 lum = (c.x * phase * u_CloudSunColor.rgb + c.y * u_CloudSkyColor.rgb) / share;
+                return pow(vec3(1.0) - exp(-lum * u_CloudSunColor.w), vec3(1.0 / 2.2));
+            }
+            """;
+
+    /** Lays the dome over the scene, moved to where the camera is now. */
+    public static final String COMPOSITE = """
+            uniform sampler2D u_Depth;
+            uniform sampler2D u_DomeFrom;
+            uniform sampler2D u_DomeTo;
+            uniform sampler2D u_NearMap;
+            uniform vec4 u_DomeAtFrom;  // xyz camera minus the dome's middle (blocks, in the air's own coordinates), w side
+            uniform vec4 u_DomeAtTo;
+            // x crossfade, y 1 = the clouds round the camera are in u_NearMap, z the deck's base over the camera (-1 above the deck, 0 inside), w the map's reach
+            uniform vec4 u_DomeMix;
+            uniform vec4 u_CloudLight;  // xyz towards the sun or moon, w 1 / the curve's radius
+            uniform vec4 u_Forward;     // xyz where the camera looks, w 1 = Distant Horizons' depth is bound
+            uniform mat4 u_InvViewProj;
+            in vec2 v_Uv;
+            out vec4 fragColor;
+
+            // Light and cover squared again, and the distance; the direction is moved by what the stored distance says.
+            vec4 dome_read(sampler2D map, vec4 at, vec3 dir) {
+                float dist = dome_dist(textureLod(map, dome_uv(dir, at.w), 0.0).a);
+                dist = dome_dist(textureLod(map, dome_uv(normalize(at.xyz + dir * dist), at.w), 0.0).a);
+                vec3 from = normalize(at.xyz + dir * dist);
+                vec4 s = textureLod(map, dome_uv(from, at.w), 0.0);
+                if (at.w < 1.5 && (at.w > 0.5 ? from.y > 0.0 : from.y < 0.0)) {
+                    s.rgb = vec3(0.0);
+                }
+                float found = dome_dist(s.a);
+                // moved by one cloud's distance into another cloud: that one is not to be seen here
+                float astray = smoothstep(0.3, 0.6, abs(dist / found - 1.0)) * smoothstep(0.002, 0.004, length(at.xyz) * abs(1.0 / dist - 1.0 / found));
+                return vec4(s.rgb * s.rgb * (1.0 - astray), found);
+            }
+
+            void main() {
+                vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
+                vec3 dir = normalize(far.xyz / far.w);
+                float depth = textureLod(u_Depth, v_Uv, 0.0).r;
+                float land = 1e9;
+                if (depth < 1.0) {
+                    vec4 rel = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+                    land = length(rel.xyz / rel.w);
+                }
+                if (u_Forward.w > 0.5) {
+                    float lod = atmos_lodDistance(v_Uv);
+                    land = lod < 1e8 ? min(land, lod / max(dot(dir, u_Forward.xyz), 1e-3)) : land;
+                }
+                // Half of a picture lies under the deck. Over the curved deck a ray is highest at one of its ends, so when it is under the deck
+                // where the land or the map ends, it meets no cloud before. The reach is 1.12 of the way to the land, as far as the soft edge
+                // below looks, and a cell more. From above the deck nothing is met upward.
+                float reach = min(land * 1.12, u_DomeMix.w);
+                if (u_DomeMix.z > 0.0 ? reach * dir.y + reach * reach * 0.5 * u_CloudLight.w + 8.0 + 0.004 * reach < u_DomeMix.z
+                        : u_DomeMix.z < 0.0 && dir.y > 0.02) {
+                    discard;
+                }
+                vec3 close = vec3(0.0);
+                if (u_DomeMix.y > 0.5) {
+                    close = textureLod(u_NearMap, v_Uv, 0.0).rgb;
+                    close *= close;
+                }
+                vec4 c = vec4(0.0, 0.0, 0.0, 1.0);
+                if (close.b < 0.9999) {
+                    c = mix(dome_read(u_DomeFrom, u_DomeAtFrom, dir), dome_read(u_DomeTo, u_DomeAtTo, dir), u_DomeMix.x);
+                }
+                if (max(c.b, close.b) <= 0.002) {
+                    discard;
+                }
+                float cover = c.b * cloud_air(c.a);
+                // softly into a mountain that stands in the cloud
+                cover *= smoothstep(0.9, 1.05, land / c.a);
+                vec3 color = cloud_light(vec3(c.rg, 1.0 - c.b), dir, u_CloudLight.xyz) * cover;
+                if (close.b > 0.002) {
+                    color = color * (1.0 - close.b) + cloud_light(vec3(close.rg, 1.0 - close.b), dir, u_CloudLight.xyz) * close.b;
+                    cover = 1.0 - (1.0 - cover) * (1.0 - close.b);
+                }
+                fragColor = vec4(color, 1.0 - cover);
             }
             """;
 

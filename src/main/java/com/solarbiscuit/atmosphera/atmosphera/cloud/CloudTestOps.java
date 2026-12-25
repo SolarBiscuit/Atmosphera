@@ -14,7 +14,8 @@ public final class CloudTestOps {
     }
 
     public static void send(InterModEnqueueEvent event) {
-        op("clouds", "the cloud map: shown map, mix, drift, reach, weather front, mean cover, how often it was cut, ms to draw one",
+        op("clouds", "the cloud map: shown map, mix, drift, reach, weather front, mean cover, how often it was cut, ms to draw one; if the clouds"
+                        + " are drawn, if the game draws its own, if the near ones are drawn, and the newest dome's age in seconds",
                 args -> state());
         op("clouds_freeze", "on: true holds the clouds' clock where it is (or at seconds), false lets it run", CloudTestOps::freeze);
         op("clouds_step", "seconds: moves the held clock on by that much (under 8 without a cut)", CloudTestOps::step);
@@ -65,6 +66,11 @@ public final class CloudTestOps {
         out.addProperty("mean_cover", CloudMap.meanCover());
         out.addProperty("cuts", CloudMap.cuts());
         out.addProperty("draw_ms", CloudMap.buildMillis());
+        out.addProperty("drawing", CloudPass.drawing());
+        out.addProperty("game_draws", CloudPass.gameDrew());
+        out.addProperty("near", CloudPass.nearDrawn());
+        out.addProperty("dome_age", CloudDome.age());
+        out.addProperty("domes", CloudDome.drawn());
         return out;
     }
 }

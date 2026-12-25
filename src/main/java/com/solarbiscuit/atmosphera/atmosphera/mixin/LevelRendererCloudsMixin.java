@@ -1,6 +1,7 @@
 package com.solarbiscuit.atmosphera.atmosphera.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import net.minecraft.client.Camera;
 import net.minecraft.client.renderer.GameRenderer;
@@ -27,6 +28,7 @@ public abstract class LevelRendererCloudsMixin {
     @Inject(method = "renderLevel", at = @At(value = "INVOKE", target = ATMOSPHERA$CLOUDS), require = 0)
     private void atmosphera$cloudsBegin(PoseStack pose, float partialTick, long nanos, boolean outline, Camera camera,
                                         GameRenderer game, LightTexture light, Matrix4f projection, CallbackInfo ci) {
+        CloudPass.gameDraws();
         GpuTimers.begin("vanilla_clouds");
     }
 

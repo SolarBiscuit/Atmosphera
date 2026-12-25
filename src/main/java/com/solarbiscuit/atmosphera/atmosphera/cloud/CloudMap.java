@@ -46,6 +46,7 @@ public final class CloudMap {
         long number = NONE;
         long cellX;
         long cellZ;
+        float highest;
     }
 
     /** The drawing thread with its memory. Closed as a whole; a map being drawn then is finished first. */
@@ -66,6 +67,7 @@ public final class CloudMap {
         volatile boolean failed;
         volatile long nanos;
         volatile float cover;
+        volatile float highest;
         int rowsUp;
 
         void start(CloudBuilder.Input input, long number) {
@@ -79,6 +81,7 @@ public final class CloudMap {
                     builder.build(input, pixels);
                     nanos = System.nanoTime() - t0;
                     cover = builder.meanCover();
+                    highest = builder.highest();
                 } catch (Throwable t) {
                     failed = true;
                     Atmosphera.LOGGER.error("[Atmosphera] clouds: off, the cloud map could not be drawn", t);
@@ -250,6 +253,7 @@ public final class CloudMap {
             key.number = w.number;
             key.cellX = w.order.cellX();
             key.cellZ = w.order.cellZ();
+            key.highest = w.highest;
             w.order = null;
         }
     }
@@ -326,6 +330,11 @@ public final class CloudMap {
         return to == null ? 0 : to.texture;
     }
 
+    /** The top of the highest cloud of the two maps on show, 0..1 of the deck's thickness. */
+    static float highest() {
+        return from == null ? 1f : Math.max(from.highest, to.highest);
+    }
+
     static float cameraU() {
         return (float) cameraU;
     }
@@ -357,6 +366,11 @@ public final class CloudMap {
 
     static double seconds() {
         return last;
+    }
+
+    /** Whether a map and the one after it are still whole on the graphics card. */
+    static boolean holds(long number) {
+        return number != NONE && ready(number) != null && ready(number + 1) != null;
     }
 
     static long shown() {
