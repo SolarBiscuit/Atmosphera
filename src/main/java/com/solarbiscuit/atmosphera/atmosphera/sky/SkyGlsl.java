@@ -258,7 +258,7 @@ final class SkyGlsl {
             uniform sampler2D u_MoonMap;       // 0.12.0: NASA LRO near-side map (R8, longitude -90..90 across)
             uniform vec4 u_MoonInfo;           // 0.12.0: x the map's width in texels (0 while loading), y fade-in
             uniform sampler2D u_Photo;         // 0.14.0: the night sky style's photograph (RGB)
-            uniform vec4 u_PhotoV[4];          // 0.14.0: center + 1/tan(half long side), long axis + aspect, sky color + strength, x hide the Milky Way
+            uniform vec4 u_PhotoV[4];          // 0.14.0: center + 1/tan(half long side), long axis + aspect, sky color + strength, x hide the Milky Way, y 1 a dome picture ([0]: its bearing's x and z, w 1/rim angle), z its fade-in
             uniform mat4 u_InvViewProj;
             uniform vec4 u_SkyCam;    // x camera radius (km), y sun cosine-zenith, z sun azimuth (radians), w exposure
             uniform vec4 u_Sun;       // xyz towards the sun (world), w angular radius (radians)
@@ -339,6 +339,17 @@ final class SkyGlsl {
             vec4 sky_photo(vec3 c, float pix) {
                 if (u_PhotoV[2].w <= 0.0) {
                     return vec4(0.0);
+                }
+                if (u_PhotoV[3].y > 0.5) {
+                    // AR-19: one picture of the whole sky, straight up in its middle, even angles outwards. The angle from
+                    // straight up comes from both sides of the triangle: exact at the zenith, where an arcsine is not.
+                    float side = length(c.xz);
+                    vec2 h = c.xz / max(side, 1e-6);
+                    vec2 t = u_PhotoV[0].xy;
+                    vec2 p = vec2(h.y * t.x - h.x * t.y, h.x * t.x + h.y * t.y) * (sky_atan2(side, c.y) * u_PhotoV[0].w);
+                    float across = float(textureSize(u_Photo, 0).x);
+                    float level = log2(max(pix * u_PhotoV[0].w * 0.5 * across, 1.0));
+                    return vec4(textureLod(u_Photo, 0.5 + 0.5 * p, level).rgb * u_PhotoV[2].w, 1.0);
                 }
                 vec3 center = u_PhotoV[0].xyz;
                 float cz = dot(c, center);
@@ -764,6 +775,13 @@ final class SkyGlsl {
                 float hzLat = clamp((0.035 - u_Time.w) / 1.5707963, 0.0, 1.0);
                 vec3 hzLum = textureLod(u_SkyView, vec2(fract(hzAz / 6.2831853), 0.5 + 0.5 * sqrt(hzLat)), 0.0).rgb;
                 vec3 hzC = mix(fogC, pow(max(vec3(1.0) - exp(-hzLum * u_SkyCam.w), 0.0), vec3(1.0 / 2.2)), 0.5);
+                // AR-19: under a night picture the horizon and the void below it take the picture's own color there, blurred;
+                // the almost black fog color stood between the bright sky and the land as a wall. A sunset keeps its haze.
+                float lit = u_PhotoV[3].y * u_PhotoV[3].z * (1.0 - smoothstep(-0.30, -0.12, u_Sun.y)) * sky_open();
+                if (lit > 0.001 && dir.y < max(u_Look.y, 1e-3)) {
+                    vec3 low = sky_photo(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 0.06 * length(dir.xz) + 1e-4, 0.0)), 0.12).rgb;
+                    hzC = mix(hzC, max(hzC, sky_saturate(low * (1.0 - 0.2 * u_MoonPhase.y), u_Look.x)), lit);
+                }
                 if (dir.y <= 0.0) {
                     // Below the horizon the sky carries on in the horizon color (the user's Atmospherics "sky wall"),
                     // darkening only slowly towards the void, so there is no edge to see under a terrain silhouette.
@@ -808,7 +826,7 @@ final class SkyGlsl {
                     // 0.17.2 (AR-13): the photo stands still in the sky (world frame); the stars keep turning over it.
                     vec4 photo = sky_photo(dir, mapMode ? 0.05 : u_Fog.w);
                     // Low on the horizon it fades into the haze; a bright moon washes it out a little.
-                    photo.a *= smoothstep(-0.02, 0.2, dir.y) * sky_open();
+                    photo.a *= smoothstep(-0.02, u_PhotoV[3].y > 0.5 ? 0.05 : 0.2, dir.y) * sky_open();
                     // 0.17.20: nothing far away shows through the moon (the map has no moon in it).
                     float open = mapMode ? 1.0 : 1.0 - sky_moonCover(dir);
                     photo.a *= open;

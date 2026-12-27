@@ -28,9 +28,10 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * 0.14.0 "Night skies": night-sky styles from photographs (docs/Research/Atmosphera/sky images, prepared by
- * tools/Atmosphera/scripts/nightsky/prep_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}). A
- * style colors the whole night sky (its photo's edge color) and lays its photo on the sky dome as one large patch;
- * the procedural stars stay on top, thinned inside it. 0.17.2 (AR-13): the patch stands still in the sky (upright, at a
+ * tools/Atmosphera/scripts/nightsky/grow_nightsky.py into {@code textures/night/<style>.jpg} and {@code night_styles/<style>.json}).
+ * Since AR-19 a picture covers the whole sky ({@code "projection": "dome"}: straight up in its middle, the horizon near its
+ * rim), grown from the photo, which keeps its place on one side. A style without that key (an older resource pack) is laid on
+ * the sky as one large patch, its edge color round it. The procedural stars stay on top, thinned inside it. 0.17.2 (AR-13): the patch stands still in the sky (upright, at a
  * hashed bearing, 40 to 55 degrees up) instead of rising and setting with the stars, and it is about 20% larger.
  * <p>
  * A style lasts 14 to 28 nights (about 21), changing at noon; which and how long come from a hash of the dimension
@@ -62,8 +63,11 @@ public final class NightSky {
     }
 
     private record Meta(String id, ResourceLocation image, float fov, float[] tint, float exposure, boolean milkyWay,
-                        float weight) {
+                        float weight, boolean dome) {
     }
+
+    /** The angle from straight up at the rim of a dome picture (RIM_DEG in grow_nightsky.py): a little below the horizon. */
+    static final double DOME_RIM_DEGREES = 93.0;
 
 
     private static final Style[] PHOTOS = {Style.VIOLET_CORE, Style.SILVER_RIVER, Style.AMETHYST, Style.TEAL_DUSK,
@@ -322,7 +326,8 @@ public final class NightSky {
     /**
      * The four uniform vectors: u_Photo0 (center, 1 / tan of half the long side), u_Photo1 (long axis, short / long
      * side, negative when the long side is the image's height), u_Photo2 (the night sky's color, w strength:
-     * exposure x option x fade-in; 0 without a photo), u_Photo3 (x 1 hides the procedural Milky Way inside the photo).
+     * exposure x option x fade-in; 0 without a photo), u_Photo3 (x 1 hides the procedural Milky Way inside the photo,
+     * y 1 a dome picture: u_Photo0 is then {@link #placeDome}'s, z its fade-in).
      */
     public static void uniforms(float[] out) {
         java.util.Arrays.fill(out, 0f);
@@ -332,13 +337,23 @@ public final class NightSky {
             return;
         }
         float strength = AtmospheraConfig.nightStrength.get().floatValue();
-        out[8] = m.tint()[0] * 0.35f;
-        out[9] = m.tint()[1] * 0.35f;
-        out[10] = m.tint()[2] * 0.35f;
+        // Round a patch the sky is much darker than the photo; under a dome picture it shows only low on the horizon.
+        float around = m.dome() ? 0.6f : 0.35f;
+        out[8] = m.tint()[0] * around;
+        out[9] = m.tint()[1] * around;
+        out[10] = m.tint()[2] * around;
         if (texture() == 0) {
             return;
         }
         float fade = Math.min(1f, (System.nanoTime() - readyNanos) / 2e9f);
+        out[11] = m.exposure() * strength * fade;
+        out[12] = m.milkyWay() ? 1f : 0f;
+        if (m.dome()) {
+            placeDome(CENTER, out);
+            out[13] = 1f;
+            out[14] = fade;
+            return;
+        }
         out[0] = CENTER[0];
         out[1] = CENTER[1];
         out[2] = CENTER[2];
@@ -349,8 +364,19 @@ public final class NightSky {
         out[5] = AXIS[1];
         out[6] = AXIS[2];
         out[7] = width >= height ? (float) height / width : -(float) width / height;
-        out[11] = m.exposure() * strength * fade;
-        out[12] = m.milkyWay() ? 1f : 0f;
+    }
+
+    /**
+     * The turn that brings the photo's side of a dome picture (its bottom edge, north) to the bearing of {@code center}:
+     * out[0], out[1] the bearing's x and z, out[3] one over the rim's angle in radians. Only the bearing counts; how high the
+     * photo stands is part of the picture.
+     */
+    static void placeDome(float[] center, float[] out) {
+        float flat = (float) Math.sqrt(center[0] * center[0] + center[2] * center[2]);
+        out[0] = center[0] / flat;
+        out[1] = center[2] / flat;
+        out[2] = 0f;
+        out[3] = (float) (1.0 / Math.toRadians(DOME_RIM_DEGREES));
     }
 
     /** For /atmosphera nightsky and status: "amethyst, night 3 of 21". */
@@ -398,7 +424,7 @@ public final class NightSky {
         }
         return new Meta(id, new ResourceLocation(o.get("image").getAsString()), JsonPresets.f(o, "fov", 90f, 5f, 170f), tint,
                 JsonPresets.f(o, "exposure", 1f, 0f, 16f), o.has("milky_way") && o.get("milky_way").getAsBoolean(),
-                JsonPresets.f(o, "weight", 1f, 0f, 1000f));
+                JsonPresets.f(o, "weight", 1f, 0f, 1000f), o.has("projection") && "dome".equals(o.get("projection").getAsString()));
     }
 
     private static void beginUpload(Decoded decoded, int index, Detail detail) {

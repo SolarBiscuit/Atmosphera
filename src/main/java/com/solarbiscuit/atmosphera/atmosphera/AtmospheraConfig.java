@@ -155,8 +155,8 @@ public final class AtmospheraConfig {
                 "Marks which scale the star amount in this file uses, so that it is converted only once. Leave it as it is.");
         config.fileOnly(false);
         nightStyles = config.toggle("night_styles", true, ChangeTier.LIVE, "Night sky styles",
-                "Each night sky has a style from real photographs: violet, blue, teal or ember skies, most with the Milky "
-                        + "Way, standing still in the sky while the stars turn. A style lasts 14 to 28 nights (about 21), the same for "
+                "Each night sky has a style from real photographs that fills the whole sky: violet, blue, teal or ember, most with "
+                        + "the Milky Way, standing still while the stars turn. A style lasts 14 to 28 nights (about 21), the same for "
                         + "everyone on a server. Off: the plain procedural night sky.");
         nightStyle = config.choice("night_style", com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Style.AUTO,
                 ChangeTier.LIVE, "Night sky style", "Which night sky to show while \"Night sky styles\" is on.",
@@ -166,10 +166,10 @@ public final class AtmospheraConfig {
                 "dark, with a rose-colored Milky Way.");
         nightStrength = config.percent("night_strength", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Night sky photo strength",
                 "How bright the photograph's sky is.");
-        config.cost("video memory only, up to: LOW 5 MB, MEDIUM 21 MB, HIGH 85 MB, ULTRA 90 MB.");
+        config.cost("video memory only, up to: LOW 5 MB, MEDIUM 21 MB, HIGH and ULTRA 85 MB.");
         nightDetail = config.choice("night_detail", com.solarbiscuit.atmosphera.atmosphera.sky.NightSky.Detail.ULTRA,
-                ChangeTier.LIVE, "Night sky detail", "The largest size the night sky photograph is kept at.",
-                "1024 pixels.", "2048 pixels.", "4096 pixels.", "the photograph's own size, up to 4639 pixels.");
+                ChangeTier.LIVE, "Night sky detail", "The largest size the night sky picture is kept at.",
+                "1024 pixels.", "2048 pixels.", "4096 pixels.", "the picture's own size: 4096 pixels, up to 6144 from a resource pack.");
         milkyWay = config.percent("milky_way", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Milky Way",
                 "Brightness of the faint band of the galaxy.");
         airglow = config.percent("airglow", 1.0, 0.0, 2.0, ChangeTier.LIVE, "Airglow",

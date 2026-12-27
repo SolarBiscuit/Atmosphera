@@ -8,8 +8,8 @@ Sky and air for the [Atmosphera](https://github.com/SolarBiscuit/Atmosphera) sui
 physically based sky with sunsets, stars, night photos, nebulae, auroras, halos and rainbows, biome fog and distant
 haze, **without a shaderpack**.
 
-**Current version: 0.19.0.** The jar is 19 MB: the pictures are sized for a 4K screen (night photos up to 4096 pixels,
-the purple ones full size, nebulae and the moon map 2048).
+**Current version: 0.24.7.** The jar is 20 MB: the pictures are sized for a 4K screen (night skies 4096 pixels,
+nebulae and the moon map 2048).
 
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
 > their own sky). Under Fabulous graphics the distant haze and rainbows are off.
@@ -26,7 +26,9 @@ the stars, the moon and the nebulae.
   resource pack's own and a plain disc.
 - **Moon:** NASA's Lunar Reconnaissance Orbiter map of the near side on a sphere, with Lommel-Seeliger shading and
   earthshine.
-- **Night photos:** night-sky styles from photographs.
+- **Night skies:** eight styles grown from real photographs (violet, blue, teal, ember and more) that fill the whole sky: the
+  Milky Way or bright clouds on one side, softer color and glow all around. A style lasts about 21 nights. Resource packs can
+  replace the pictures.
 - **In water:** Torrente's water reflects this sky.
 
 ### Sky events
@@ -58,7 +60,7 @@ Every player on a server sees the same events on the same night. The settings ha
 
 ## Requirements
 - Minecraft **1.20.1** with Forge **47.x**
-- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.19.0** or newer
+- [AtmospheraLib](https://github.com/SolarBiscuit/AtmospheraLib) **0.23.1** or newer
 - An Embeddium-based terrain renderer (developed and tested with Xenon 0.3.31)
 - Optional: Torrente (reflections), Lumis (nebula light, sun style), Stratos (weather kinds and sandstorms)
 

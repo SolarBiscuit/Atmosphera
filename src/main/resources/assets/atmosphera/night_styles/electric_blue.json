@@ -1,12 +1,12 @@
 {
   "image": "atmosphera:textures/night/electric_blue.jpg",
+  "projection": "dome",
   "width": 4096,
-  "height": 1857,
-  "fov": 90,
+  "height": 4096,
   "tint": [
-    0.0,
-    0.0939,
-    0.2777
+    0.0004,
+    0.1368,
+    0.4143
   ],
   "exposure": 0.9975,
   "milky_way": false,

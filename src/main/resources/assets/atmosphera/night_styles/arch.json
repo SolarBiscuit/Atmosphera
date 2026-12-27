@@ -1,14 +1,14 @@
 {
   "image": "atmosphera:textures/night/arch.jpg",
+  "projection": "dome",
   "width": 4096,
-  "height": 2046,
-  "fov": 110,
+  "height": 4096,
   "tint": [
-    0.0581,
-    0.1416,
-    0.2214
+    0.0586,
+    0.1374,
+    0.2266
   ],
-  "exposure": 0.9257,
+  "exposure": 0.9238,
   "milky_way": true,
   "weight": 1.0,
   "source": "nathan-anderson-L95xDkSSuWw-unsplash.jpg"

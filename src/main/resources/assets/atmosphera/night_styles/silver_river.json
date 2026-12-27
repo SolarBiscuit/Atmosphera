@@ -1,12 +1,12 @@
 {
   "image": "atmosphera:textures/night/silver_river.jpg",
-  "width": 2184,
-  "height": 2294,
-  "fov": 70,
+  "projection": "dome",
+  "width": 4096,
+  "height": 4096,
   "tint": [
-    0.0765,
-    0.1052,
-    0.1387
+    0.1004,
+    0.1383,
+    0.1822
   ],
   "exposure": 1.2194,
   "milky_way": true,
