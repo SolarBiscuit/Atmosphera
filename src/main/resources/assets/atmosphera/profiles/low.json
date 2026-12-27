@@ -1,4 +1,5 @@
 {
+  "clouds.quality": "LOW",
   "sky.night_detail": "LOW",
   "sky.moon_detail": "LOW",
   "events.nebula_detail": "LOW"

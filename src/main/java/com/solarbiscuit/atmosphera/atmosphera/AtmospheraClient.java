@@ -5,6 +5,8 @@ import com.solarbiscuit.atmosphera.atmosphera.air.AirFog;
 import com.solarbiscuit.atmosphera.atmosphera.air.HazePass;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudPass;
 import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudTestOps;
+import com.solarbiscuit.atmosphera.atmosphera.cloud.CloudUpgrade;
+import com.solarbiscuit.atmosphera.atmosphera.cloud.GameClouds;
 import com.solarbiscuit.atmosphera.atmosphera.sky.BowPass;
 import com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap;
 import com.solarbiscuit.atmosphera.atmosphera.sky.MoonOverlay;
@@ -26,8 +28,8 @@ final class AtmospheraClient {
     static void init(IEventBus modBus) {
         AtmospheraConfig.register();
         SkyPass.register();
-        // 0.23.0: nothing at all without the developer switch
         CloudPass.register();
+        CloudUpgrade.register();
         modBus.addListener(CloudTestOps::send);
         // 0.14.1: the left world is let go at once.
         AtmosLifecycle.onLeave(Atmosphera.MOD_ID, (dimension, disconnect) -> {
@@ -48,6 +50,7 @@ final class AtmospheraClient {
             e.registerReloadListener(new NebulaImages.Loader());
             e.registerReloadListener(new MoonMap.Loader());
             e.registerReloadListener(new NightSky.Loader());
+            e.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) m -> GameClouds.packsChanged());
         });
     }
 

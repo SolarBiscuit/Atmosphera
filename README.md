@@ -14,8 +14,9 @@ nebulae and the moon map 2048).
 > **Client-only.** Never required on a server, never blocks joining one. Off while a shaderpack is active (packs draw
 > their own sky). Under Fabulous graphics the distant haze and rainbows are off.
 
-Atmosphera draws no clouds: vanilla's clouds, or those of any cloud mod you have, show as usual. Rain hides the sun,
-the stars, the moon and the nebulae.
+Atmosphera draws its own clouds in place of vanilla's: heaped fair-weather clouds with depth, light and shade, and a gray cover
+in rain. Turn them off under Atmosphera > Clouds and vanilla's clouds come back, or none, as you choose. Rain hides the sun, the
+stars, the moon and the nebulae.
 
 ## Features
 

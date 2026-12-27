@@ -1,4 +1,5 @@
 {
+  "clouds.quality": "MEDIUM",
   "sky.night_detail": "MEDIUM",
   "sky.moon_detail": "MEDIUM",
   "events.nebula_detail": "MEDIUM"

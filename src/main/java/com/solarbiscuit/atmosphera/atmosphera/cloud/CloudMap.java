@@ -40,6 +40,8 @@ public final class CloudMap {
     private static final long NONE = Long.MIN_VALUE;
     /** Blocks round the camera in which clouds are shown at most; the maps reach a little farther. */
     static final float REACH = 5200f;
+    /** The player's choice, {@link #REACH} at most. */
+    private static float farthest = REACH;
 
     private static final class Key {
         int texture;
@@ -276,13 +278,16 @@ public final class CloudMap {
         }
         Weather.current(level, partialTick, WEATHER);
         CloudClimate.Forecast forecast = CloudClimate.forecast(WEATHER, WEATHER.ticksSince < 0 ? -1f : WEATHER.ticksSince / 20f);
+        if (!settings.gather()) {
+            forecast = forecast.blind();
+        }
         front = ordered == NONE ? CloudClimate.enter(forecast) : CloudClimate.step(front, forecast, (float) STEP);
         ordered = number;
         BIOMES.copyTo(worker.biomes);
         double at = time(number);
         double[] then = new double[2];
         CloudClimate.drift(heading, at, settings.drift(), then);
-        worker.start(new CloudBuilder.Input(seed, at, then[0], then[1], CloudBuilder.origin(airX), CloudBuilder.origin(airZ),
+        worker.start(new CloudBuilder.Input(settings.seed() == 0 ? seed : AtmosMath.mix(seed + settings.seed()), at, then[0], then[1], CloudBuilder.origin(airX), CloudBuilder.origin(airZ),
                 front, Weather.state(level), settings, worker.biomes), number);
     }
 
@@ -314,7 +319,7 @@ public final class CloudMap {
         }
         double end = Math.max(time(to.number), mixStart + 1.5);
         mix = AtmosMath.clamp01((float) ((now - mixStart) / (end - mixStart)));
-        float wide = (float) Math.min(REACH, Math.min(edge(from, airX, airZ), edge(to, airX, airZ)) - 100.0);
+        float wide = (float) Math.min(farthest, Math.min(edge(from, airX, airZ), edge(to, airX, airZ)) - 100.0);
         reach = reach <= 0f || wide < reach ? wide : Math.min(wide, reach + 8f);
         double size = CloudBuilder.SIZE * (double) CloudBuilder.CELL;
         cameraU = airX / size - Math.floor(airX / size);
@@ -345,6 +350,11 @@ public final class CloudMap {
 
     static float mix() {
         return mix;
+    }
+
+    /** How far clouds are drawn at most (blocks). */
+    static void farthest(float blocks) {
+        farthest = Math.min(REACH, blocks);
     }
 
     static float reach() {

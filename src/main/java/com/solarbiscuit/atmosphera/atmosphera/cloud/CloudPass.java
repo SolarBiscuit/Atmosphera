@@ -5,6 +5,7 @@ import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
 import com.solarbiscuit.atmosphera.lib.client.CameraFluid;
 import com.solarbiscuit.atmosphera.lib.client.DevFlags;
 import com.solarbiscuit.atmosphera.lib.compat.lod.LodHost;
+import com.solarbiscuit.atmosphera.lib.compat.lod.LodHostClouds;
 import com.solarbiscuit.atmosphera.lib.feature.AtmosFeature;
 import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
@@ -17,9 +18,12 @@ import com.solarbiscuit.atmosphera.lib.gpu.PostProgram;
 import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.world.SunSource;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.DimensionSpecialEffects;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.material.FogType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.client.extensions.IForgeDimensionSpecialEffects;
@@ -31,19 +35,18 @@ import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
 import org.lwjgl.opengl.GL20C;
 
+import java.util.List;
+
 /**
- * Atmosphera's clouds in the world image, at the library's CLOUDS stage after the haze. Still a prototype behind a
- * developer switch ({@code clouds=true} in {@code atmospheralib-dev.properties}; without it nothing is registered).
+ * Atmosphera's clouds in the world image, at the library's CLOUDS stage after the haze (0.24.0; for players since 0.25.0, with
+ * the settings of {@link CloudOptions}). While they are off nothing is drawn and nothing is allocated.
  * Each frame: the cloud map is kept up ({@link CloudMap}), strips of the sun map and the dome are drawn ({@link CloudDome}),
  * and the dome is laid over the scene. {@code clouds_debug=map} shows the map instead, as a flat sheet at the clouds' height.
  * <p>
- * Other switches: {@code clouds_quality=low|medium|high}, {@code clouds_base} (blocks over the dimension's cloud height).
- * To compare the qualities within one session: {@code clouds_quality=off,low,medium,high} takes them in turn, over and over,
- * each for {@code clouds_hold} seconds (30), and logs every change.
+ * For tests, in {@code atmospheralib-dev.properties}: {@code clouds_cycle=off,low,medium,high} takes the qualities in turn,
+ * over and over, each for {@code clouds_hold} seconds (30), and logs every change. It wins over the player's quality.
  */
 public final class CloudPass {
-    /** Blocks the deck's base lies over the dimension's own cloud height (overworld: 192 + 96 = 288). */
-    static final float ABOVE_VANILLA = Float.parseFloat(DevFlags.text("clouds_base", "96"));
     /** Blocks from the deck's base to its highest tops. */
     static final float THICKNESS = 224f;
 
@@ -57,7 +60,6 @@ public final class CloudPass {
     /** Blocks at which the air has taken 63% of a cloud. */
     private static final float HAZE = 6500f;
 
-    private static final boolean ON = Boolean.parseBoolean(DevFlags.text("clouds", "false"));
     private static final boolean FLAT_VIEW = "map".equals(DevFlags.text("clouds_debug", ""));
     private static final PostProgram FLAT = new PostProgram(Atmosphera.LOGGER, "Atmosphera cloud map view", "Atmosphera cloud map view",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.FLAT,
@@ -68,11 +70,19 @@ public final class CloudPass {
             "u_Depth", "u_DomeFrom", "u_DomeTo", "u_DomeAtFrom", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj",
             "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_NearMap",
             "atmos_DhDepth", "u_Forward");
-    private static final String[] QUALITIES = DevFlags.text("clouds_quality", "medium").split(",");
+    /** The qualities a test takes in turn; empty: the player's. */
+    private static final String[] CYCLE = DevFlags.text("clouds_cycle", "").isEmpty() ? new String[0] : DevFlags.text("clouds_cycle", "").split(",");
     private static final long HOLD = Long.parseLong(DevFlags.text("clouds_hold", "30")) * 1_000_000_000L;
     private static String qualityName = "";
-    /** Null: the switch says off. */
+    /** Null: off for now, by a test or by Video Settings. */
     private static CloudDome.Quality quality;
+    /** Until then the game's clouds stay hidden, though ours are being made anew after a change of the settings. */
+    private static long graceNanos;
+    private static ResourceKey<Level> askedDimension;
+    private static List<? extends String> askedList;
+    private static boolean listedOff;
+    /** The player wants no clouds at all. */
+    private static boolean bare;
     private static long firstNanos;
     private static final CloudLight LIGHT = new CloudLight();
     private static final float[] PLACE = new float[4];
@@ -90,14 +100,19 @@ public final class CloudPass {
     }
 
     public static void register() {
-        if (!ON) {
-            return;
-        }
-        feature = AtmosFeature.builder(Atmosphera.MOD_ID, "clouds").uses(AtmosFeature.Uses.WORLD_PASS).register();
+        feature = AtmosFeature.builder(Atmosphera.MOD_ID, "clouds").uses(AtmosFeature.Uses.WORLD_PASS).switchedBy(CloudOptions.clouds).register();
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, -5, "atmosphera_clouds", CloudPass::render);
+        LodHostClouds.register(Atmosphera.MOD_ID, () -> CloudOptions.hideLodClouds.get() && drawing());
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent e) -> {
-            if (e.phase == TickEvent.Phase.START && CloudMap.allocated() && !AtmosClient.stopped()
-                    && (!feature.isActive() || quality == null || Minecraft.getInstance().level == null)) {
+            // under the loading screen the settings may not be there yet
+            if (e.phase != TickEvent.Phase.START || AtmosClient.stopped() || Minecraft.getInstance().getOverlay() != null) {
+                return;
+            }
+            boolean aside = standAside();
+            bare = aside && CloudOptions.instead.get() == CloudOptions.Instead.NONE;
+            GameClouds.update(aside && CloudOptions.instead.get() == CloudOptions.Instead.MINECRAFT);
+            pickQuality();
+            if (CloudMap.allocated() && (!feature.isActive() || quality == null || Minecraft.getInstance().level == null)) {
                 release(false);
                 Atmosphera.LOGGER.info("[Atmosphera] clouds off: their memory was freed");
             }
@@ -110,7 +125,18 @@ public final class CloudPass {
 
     /** True while these clouds stand in for the game's own, which are then not drawn. Render thread. */
     public static boolean drawing() {
-        return feature != null && AtmosClient.frame() - drawnFrame <= 2L;
+        return feature != null && (AtmosClient.frame() - drawnFrame <= 2L
+                || graceNanos != 0L && feature.isActive() && quality != null && System.nanoTime() - graceNanos < 0L);
+    }
+
+    /** These clouds are off by the player's choice, or cannot be drawn in this graphics mode: the game's have the sky. */
+    private static boolean standAside() {
+        return !CloudOptions.clouds.enabled().get() || Minecraft.useShaderTransparency();
+    }
+
+    /** True while the game must not draw its clouds: ours are there, or the player wants none. Render thread. */
+    public static boolean hidesGameClouds() {
+        return drawing() || bare;
     }
 
     /** The game is about to draw its own clouds (0.24.0, for tests: a resource pack may have made them invisible). */
@@ -120,6 +146,11 @@ public final class CloudPass {
 
     static boolean gameDrew() {
         return AtmosClient.frame() - gameFrame <= 2L;
+    }
+
+    /** The quality in use, for tests: the cells of a dome's side, 0 while off. */
+    static int qualityShown() {
+        return feature == null || !feature.isActive() || quality == null ? 0 : quality.cells();
     }
 
     static boolean nearDrawn() {
@@ -137,7 +168,13 @@ public final class CloudPass {
             effects = sky.getClass();
             ownClouds = drawsOwnClouds(effects);
         }
-        return !ownClouds;
+        List<? extends String> list = CloudOptions.dimensionsOff.get();
+        if (askedDimension != level.dimension() || askedList != list) {
+            askedDimension = level.dimension();
+            askedList = list;
+            listedOff = list.contains(askedDimension.location().toString());
+        }
+        return !ownClouds && !listedOff;
     }
 
     /** Whether a dimension's effects class has a {@code renderClouds} of its own (Forge's hook for modded dimensions). */
@@ -157,15 +194,15 @@ public final class CloudPass {
             return;
         }
         frame = AtmosClient.frame();
-        pickQuality();
         if (quality == null) {
             return;
         }
         Vec3 camera = ctx.camera();
-        if (!CloudMap.update(level, camera.x, camera.z, ctx.partialTick(), CloudClimate.Settings.DEFAULT)) {
+        CloudMap.farthest(CloudOptions.look().distance());
+        if (!CloudMap.update(level, camera.x, camera.z, ctx.partialTick(), CloudOptions.settings())) {
             return;
         }
-        float base = (float) (level.effects().getCloudHeight() + ABOVE_VANILLA - camera.y);
+        float base = (float) (level.effects().getCloudHeight() + CloudOptions.shape().height() - camera.y);
         if (FLAT_VIEW) {
             if (CameraFluid.get() == FogType.NONE) {
                 flat(ctx, base);
@@ -177,12 +214,21 @@ public final class CloudPass {
         }
     }
 
+    /** The settings of this frame. */
     private static void pickQuality() {
         long now = System.nanoTime();
+        if (CloudOptions.update() && AtmosClient.frame() - drawnFrame <= 2L) {
+            graceNanos = now + 1_500_000_000L;
+        }
+        if (CYCLE.length == 0) {
+            boolean follow = CloudOptions.followVanilla.get() && Minecraft.getInstance().options.cloudStatus().get() == CloudStatus.OFF;
+            quality = follow ? null : CloudOptions.tier();
+            return;
+        }
         if (firstNanos == 0L) {
             firstNanos = now;
         }
-        String name = QUALITIES[(int) ((now - firstNanos) / HOLD % QUALITIES.length)];
+        String name = CYCLE[(int) ((now - firstNanos) / HOLD % CYCLE.length)];
         if (name.equals(qualityName)) {
             return;
         }
@@ -204,7 +250,10 @@ public final class CloudPass {
         float partial = ctx.partialTick();
         FrameUniforms.update(frame);
         SunSource.update(level, partial);
-        LIGHT.set(SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0.3, level.getMoonBrightness(), level.getRainLevel(partial), 1f);
+        CloudOptions.Look look = CloudOptions.look();
+        LIGHT.set(SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0.3, level.getMoonBrightness(),
+                level.getRainLevel(partial) * look.rainDark(), 1f);
+        look.apply(LIGHT, SunSource.dirY());
         double airX = camera.x - CloudMap.driftX();
         double airZ = camera.z - CloudMap.driftZ();
         GlStateSnapshot saved = GlStateSnapshot.save();
@@ -212,7 +261,7 @@ public final class CloudPass {
             GL11C.glDisable(GL11C.GL_DEPTH_TEST);
             GL11C.glDepthMask(false);
             GL11C.glDisable(GL11C.GL_BLEND);
-            CloudDome.update(airX, -base, airZ, LIGHT.shade, quality);
+            CloudDome.update(airX, -base, airZ, LIGHT.shade, quality, CloudOptions.shape());
             if (!CloudDome.ready() || !COMPOSITE.ready()) {
                 return;
             }
@@ -247,13 +296,13 @@ public final class CloudPass {
             int dh = LodHost.depthTexture(frame);
             bind(4, dh);
             GL20C.glUniform1i(COMPOSITE.u(12), PostUnits.unit(4));
-            var look = Minecraft.getInstance().gameRenderer.getMainCamera().getLookVector();
-            GL20C.glUniform4f(COMPOSITE.u(13), look.x(), look.y(), look.z(), dh != 0 ? 1f : 0f);
-            GL20C.glUniform4f(COMPOSITE.u(6), LIGHT.glow[0], LIGHT.glow[1], LIGHT.glow[2], CURVE);
+            var ahead = Minecraft.getInstance().gameRenderer.getMainCamera().getLookVector();
+            GL20C.glUniform4f(COMPOSITE.u(13), ahead.x(), ahead.y(), ahead.z(), dh != 0 ? 1f : 0f);
+            GL20C.glUniform4f(COMPOSITE.u(6), LIGHT.glow[0], LIGHT.glow[1], LIGHT.glow[2], CloudOptions.shape().curve());
             GL20C.glUniformMatrix4fv(COMPOSITE.u(7), false, GlScratch.mat4(ctx.invViewProjection()));
             GL20C.glUniform4fv(COMPOSITE.u(8), LIGHT.sun);
             GL20C.glUniform4fv(COMPOSITE.u(9), LIGHT.sky);
-            GL20C.glUniform1f(COMPOSITE.u(10), 1f / HAZE);
+            GL20C.glUniform1f(COMPOSITE.u(10), look.haze() / HAZE);
             GL11C.glEnable(GL11C.GL_BLEND);
             GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
             GpuTimers.begin("atmosphera_clouds_draw");

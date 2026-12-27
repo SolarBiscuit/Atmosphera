@@ -8,7 +8,8 @@
     "BiomeManagerAccessor",
     "LevelRendererCloudsMixin",
     "LevelRendererMoonMixin",
-    "OptionsCloudsMixin"
+    "OptionsCloudsMixin",
+    "ResourceCloudsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -92,8 +92,11 @@ public final class CloudBuilder {
         Arrays.fill(mass, 0f);
         Arrays.fill(tall, 0f);
         float size = Math.max(0.25f, in.settings.size());
-        clouds(in, 0x3C6EF372L, 430.0 * size, 95f * size, 285f * size, true);
-        clouds(in, 0x1F83D9ABL, 230.0 * size, 36f * size, 90f * size, false);
+        CloudClimate.Kinds kinds = in.settings.kinds();
+        clouds(in, 0x3C6EF372L, 430.0 * size, 95f * size, 285f * size, true, kinds.heaps());
+        if (kinds.small() > 0f) {
+            clouds(in, 0x1F83D9ABL, 230.0 * size, 36f * size, 90f * size, false, kinds.small());
+        }
         combine(out);
     }
 
@@ -118,9 +121,9 @@ public final class CloudBuilder {
                             : clamp01(front.rain() * (0.85f + 0.3f * CloudClimate.noise2(airX / 900.0, airZ / 900.0, in.seed ^ 77L)));
                 }
                 // rain has a closed deck over it, a drizzle one with thin places
-                float deck = wet * lerp(0.6f, 1f, smoothstep(0f, 0.35f, here));
-                float sheet = 0.85f * smoothstep(0.72f, 0.95f, damp) * Math.min(1f, s.amount()) * smoothstep(0.1f, 0.5f, wetness);
-                float tower = wet * front.storm() * smoothstep(0.5f, 0.85f, here);
+                float deck = wet * lerp(0.6f, 1f, smoothstep(0f, 0.35f, here)) * s.kinds().rainDeck();
+                float sheet = CloudClimate.sheet(damp, wetness, s);
+                float tower = wet * front.storm() * smoothstep(0.5f, 0.85f, here) * s.kinds().towers();
                 float deckShare = deck / (deck + sheet * (1f - deck) + 1e-4f);
                 cover[n] = 1f - (1f - deck) * (1f - sheet);
                 type[n] = lerp(lerp(0.25f, 0.08f, deckShare), 1f, tower);
@@ -146,8 +149,8 @@ public final class CloudBuilder {
         return lerp(lerp(field[n], field[n + 1], fx), lerp(field[n + NODES], field[n + NODES + 1], fx), fz);
     }
 
-    /** One population of heap clouds: at most one per square of {@code pitch} blocks. */
-    private void clouds(Input in, long salt, double pitch, float smallest, float largest, boolean big) {
+    /** One population of heap clouds: at most one per square of {@code pitch} blocks. {@code much}: the player's share of them, 1 the default. */
+    private void clouds(Input in, long salt, double pitch, float smallest, float largest, boolean big, float much) {
         double reach = largest * 2.1; // the farthest billow of the largest storm tower
         long firstX = (long) Math.floor((cellX * (double) CELL - reach) / pitch);
         long lastX = (long) Math.floor(((cellX + SIZE) * (double) CELL + reach) / pitch);
@@ -172,11 +175,12 @@ public final class CloudBuilder {
                 double z = (cz + 0.5 + 0.8 * (unit(mix(g + 2)) - 0.5)) * pitch;
                 // the damper the air, the more of them there are: each has its own threshold, passed gradually
                 float needs = unit(mix(g + 3));
-                float strength = life * smoothstep(needs, needs + 0.32f, at(share, x, z) * 1.32f);
+                float tower = big ? at(storm, x, z) : 0f;
+                // a storm's towers stand whatever the player wants of fair-weather clouds
+                float strength = life * smoothstep(needs, needs + 0.32f, at(share, x, z) * 1.32f * lerp(much, Math.max(1f, much), tower));
                 if (strength < 0.0005f) {
                     continue; // so little that several billows on one spot still start below one step of a byte
                 }
-                float tower = big ? at(storm, x, z) : 0f;
                 float r = unit(mix(g + 4));
                 r = 0.45f * r + 0.55f * r * r;
                 float radius = lerp(smallest, largest, r) * (0.5f + 0.5f * (float) Math.sqrt(strength)) * (1f + 0.4f * tower);

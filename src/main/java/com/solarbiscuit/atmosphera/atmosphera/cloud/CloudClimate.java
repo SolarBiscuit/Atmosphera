@@ -32,10 +32,22 @@ public final class CloudClimate {
     private CloudClimate() {
     }
 
-    /** What a player can choose. Every value 1 is the default look. */
+    /**
+     * What a player can choose. Every value 1 is the default look. {@code gather}: clouds come before a forecast rain;
+     * {@code seed}: another number, another arrangement (0: the world's own).
+     */
     public record Settings(float amount, float thickness, float size, float drift, float change, float weather,
-                           float biomes) {
+                           float biomes, Kinds kinds, boolean gather, int seed) {
         public static final Settings DEFAULT = new Settings(1f, 1f, 1f, 1f, 1f, 1f, 1f);
+
+        public Settings(float amount, float thickness, float size, float drift, float change, float weather, float biomes) {
+            this(amount, thickness, size, drift, change, weather, biomes, Kinds.ALL, true, 0);
+        }
+    }
+
+    /** How much there is of each kind of cloud (0.25.0): 1 the default, 0 none. */
+    public record Kinds(float heaps, float small, float sheets, float rainDeck, float towers) {
+        public static final Kinds ALL = new Kinds(1f, 1f, 1f, 1f, 1f);
     }
 
     /**
@@ -51,6 +63,11 @@ public final class CloudClimate {
     public record Forecast(boolean raining, boolean storming, float intensity, float nextIntensity, boolean nextStorm,
                            float toChange, float toStorm, float since) {
         public static final Forecast DRY = new Forecast(false, false, 0f, 0f, false, -1f, -1f, -1f);
+
+        /** The same weather with nothing known of what comes. */
+        Forecast blind() {
+            return new Forecast(raining, storming, intensity, 0f, false, -1f, -1f, since);
+        }
     }
 
     /** The front this weather leads to: all of it in rain, a part shortly before a forecast rain, none otherwise. */
@@ -126,6 +143,14 @@ public final class CloudClimate {
         float w = clamp01(wetness);
         float biome = lerp(1f, w < 0.5f ? lerp(0.3f, 1f, w * 2f) : lerp(1f, 1.3f, w * 2f - 1f), clamp01(s.biomes));
         return clamp01(base * biome * s.amount);
+    }
+
+    /** The cover of a flat sheet in dry weather: only in the dampest air, unless the player asks for more. */
+    static float sheet(float damp, float wetness, Settings s) {
+        float wanted = s.kinds.sheets;
+        float drier = 0.35f * Math.max(0f, wanted - 1f);
+        return 0.85f * smoothstep(0.72f - drier, 0.95f - drier, damp) * Math.min(1f, wanted) * Math.min(1f, s.amount)
+                * smoothstep(0.1f, 0.5f, wetness);
     }
 
     /** Value noise in three dimensions, 0..1, one lattice point per unit. */

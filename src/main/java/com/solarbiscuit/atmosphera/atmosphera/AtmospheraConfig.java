@@ -75,6 +75,7 @@ public final class AtmospheraConfig {
 
     static void register() {
         AtmosConfig config = AtmosConfig.create(Atmosphera.MOD_ID, "Atmosphera");
+        com.solarbiscuit.atmosphera.atmosphera.cloud.CloudOptions.declare(config);
         config.section("air", "Air and fog", "The air: biome fog, weather fog, dawn mist and distant haze. While the mod Atmospherics is "
                 + "installed, that mod keeps the fog unless enabled_respect_overlap below is false.");
         config.cost("0.02 to 0.04 ms of GPU time for the haze; more when much distant terrain is in view.");

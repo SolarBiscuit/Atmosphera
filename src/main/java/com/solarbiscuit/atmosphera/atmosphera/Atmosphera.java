@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Atmosphera: the sky and air for the Atmosphera suite. Everything goes through the AtmospheraLib API: the config and
  * options page, a sky feature drawn as a post pass at the lib's sky stage, fog and distant haze, and the lib's sky
- * service, through which Lumis and other mods learn what the sky looks like. Clouds are the game's own since 0.18.0.
+ * service, through which Lumis and other mods learn what the sky looks like, and clouds (0.25.0).
  * Client-only; on a dedicated server it does nothing.
  * <p>
  * Copyright (C) 2026 SolarBiscuit. All Rights Reserved (see LICENSE).

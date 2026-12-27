@@ -31,6 +31,11 @@ final class CloudDome {
         static final Quality MEDIUM = new Quality(1536, 96, 0.25, 4);
         static final Quality HIGH = new Quality(2048, 128, 0.25, 2);
 
+        /** The same with the player's own choices. {@code often}: 2 draws a dome in half the time. */
+        Quality with(boolean close, float often) {
+            return new Quality(cells, steps, seconds / often, close ? nearPart : 0);
+        }
+
         /** The clouds round the camera are drawn each frame, at the picture's size over {@link #nearPart}. */
         boolean near() {
             return nearPart > 0;
@@ -138,6 +143,7 @@ final class CloudDome {
     private static int cuts;
     private static long finished;
     private static Quality quality = Quality.MEDIUM;
+    private static CloudOptions.Shape shape = CloudOptions.Shape.DEFAULT;
 
     private CloudDome() {
     }
@@ -151,14 +157,16 @@ final class CloudDome {
      *
      * @param airX   the camera in air coordinates (x, z) and over the deck's base (y, negative below it)
      * @param light  towards the sun or moon, unit length, never flatter than the caller allows for the clouds
+     * @param look   the clouds' height, density and curve
      */
-    static void update(double airX, double airY, double airZ, float[] light, Quality wanted) {
+    static void update(double airX, double airY, double airZ, float[] light, Quality wanted, CloudOptions.Shape look) {
         long now = System.nanoTime();
         double passed = Math.min(0.1, (now - lastNanos) / 1e9);
         lastNanos = now;
-        if (cuts != CloudMap.cuts() || wanted != quality) {
+        if (cuts != CloudMap.cuts() || !wanted.equals(quality) || !look.equals(shape)) {
             cuts = CloudMap.cuts();
             quality = wanted;
+            shape = look;
             cut();
             if (near != null && !quality.near()) {
                 near.release();
@@ -241,7 +249,7 @@ final class CloudDome {
             CloudPass.bind(4, sun.target.texture());
             GL20C.glUniform1i(program.u(8), PostUnits.unit(4));
             GL20C.glUniform4f(program.u(7), sun.ray[0], sun.ray[1], sun.ray[2], 0f);
-            GL20C.glUniform4f(program.u(9), sun.light[0], sun.light[1], sun.light[2], CloudPass.CURVE);
+            GL20C.glUniform4f(program.u(9), sun.light[0], sun.light[1], sun.light[2], shape.curve());
             GL20C.glUniform4f(program.u(10), view.side, quality.steps, view.start, (view.side == 2f ? 3.0f : 2.2f) / cells);
         } else {
             GL20C.glUniform4f(program.u(7), view.ray[0], view.ray[1], view.ray[2], 0f);
@@ -269,7 +277,7 @@ final class CloudDome {
         GL20C.glUniform4f(program.u(2), part(view.airX / size), part(view.airZ / size), view.mix, (float) (1.0 / size));
         GL20C.glUniform4f(program.u(3), (float) -view.airY, CloudPass.THICKNESS, CloudMap.reach(), view.highest);
         GL20C.glUniform4f(program.u(6), part(view.airX / CloudPass.BILLOWS), part((view.airY - CloudPass.CHURN * view.seconds) / CloudPass.BILLOWS),
-                part(view.airZ / CloudPass.BILLOWS), CloudPass.DENSITY);
+                part(view.airZ / CloudPass.BILLOWS), shape.density());
     }
 
     /**
@@ -300,7 +308,7 @@ final class CloudDome {
         GL20C.glUniform1i(NEAR.u(8), PostUnits.unit(4));
         GL20C.glUniform1i(NEAR.u(10), PostUnits.unit(5));
         GL20C.glUniform4f(NEAR.u(7), sun.ray[0], sun.ray[1], sun.ray[2], 0f);
-        GL20C.glUniform4f(NEAR.u(9), sun.light[0], sun.light[1], sun.light[2], CloudPass.CURVE);
+        GL20C.glUniform4f(NEAR.u(9), sun.light[0], sun.light[1], sun.light[2], shape.curve());
         GL20C.glUniformMatrix4fv(NEAR.u(11), false, inverse);
         GL20C.glUniform4f(NEAR.u(12), (float) (airX - to.airX), (float) (airY - to.airY), (float) (airZ - to.airZ), NEAR_RADIUS);
         GL20C.glUniform2f(NEAR.u(13), NEAR_STEPS, cell * part);

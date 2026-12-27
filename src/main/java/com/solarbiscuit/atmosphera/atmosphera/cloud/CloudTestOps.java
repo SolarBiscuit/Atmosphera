@@ -69,6 +69,9 @@ public final class CloudTestOps {
         out.addProperty("drawing", CloudPass.drawing());
         out.addProperty("game_draws", CloudPass.gameDrew());
         out.addProperty("near", CloudPass.nearDrawn());
+        out.addProperty("quality", CloudPass.qualityShown());
+        out.addProperty("game_picture", GameClouds.state());
+        out.addProperty("allocated", CloudMap.allocated());
         out.addProperty("dome_age", CloudDome.age());
         out.addProperty("domes", CloudDome.drawn());
         return out;
