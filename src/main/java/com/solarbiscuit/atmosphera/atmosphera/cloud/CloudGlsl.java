@@ -124,6 +124,38 @@ public final class CloudGlsl {
             """;
 
     /**
+     * The shadows on the ground, from a finished sun map: the light left under the clouds at twice its detail, along smooth curves between its
+     * cells (Mitchell's filter, which neither blurs small clouds away nor rings). Read straight from the sun map shadows were square.
+     */
+    public static final String SHADE_DRAW = """
+            uniform sampler2D u_CloudSun;
+            out vec4 fragColor;
+
+            vec4 weights(float t) {
+                vec2 a = vec2(t, 1.0 - t);
+                vec2 b = a + 1.0;
+                vec2 inner = ((7.0 * a - 12.0) * a * a + 16.0 / 3.0) / 6.0;
+                vec2 outer = (((-7.0 / 3.0 * b + 12.0) * b - 20.0) * b + 32.0 / 3.0) / 6.0;
+                return vec4(outer.x, inner.x, inner.y, outer.y);
+            }
+
+            void main() {
+                ivec2 size = textureSize(u_CloudSun, 0);
+                vec2 at = gl_FragCoord.xy * 0.5 - 0.5;
+                ivec2 cell = ivec2(floor(at)) + size - 1;
+                vec4 across = weights(fract(at.x));
+                vec4 down = weights(fract(at.y));
+                float sum = 0.0;
+                for (int i = 0; i < 16; i++) {
+                    float left = texelFetch(u_CloudSun, (cell + ivec2(i % 4, i / 4)) % size, 0).r;
+                    left *= left;
+                    sum += left * left * across[i % 4] * down[i / 4];
+                }
+                fragColor = vec4(clamp(sum, 0.0, 1.0), 0.0, 0.0, 1.0);
+            }
+            """;
+
+    /**
      * Directions on the dome: half a sphere (up or down) or all of it on a square, about the same size of cell everywhere.
      * Distances are kept in a byte as steps of 2%.
      */
@@ -162,8 +194,8 @@ public final class CloudGlsl {
                 return clamp(log2(max(dist, 48.0) / 48.0) / 7.5, 0.0, 1.0);
             }
 
-            float dome_dist(float packed) {
-                return 48.0 * exp2(packed * 7.5);
+            float dome_dist(float kept) { // 0.25.10: not "packed", a reserved word that NVIDIA refuses
+                return 48.0 * exp2(kept * 7.5);
             }
             """;
 
@@ -420,6 +452,38 @@ public final class CloudGlsl {
                     float cover = c.b * cloud_air(c.a);
                     fragColor = vec4(cloud_light(vec3(c.rg, 1.0 - c.b), dir, u_CloudLight.xyz) * cover, cover);
                 }
+            }
+            """;
+
+    /** One pixel for {@link CloudShade}: how much of the sun the clouds hide from the camera, and how much of its light reaches it. */
+    public static final String PROBE = """
+            uniform sampler2D u_DomeTo;
+            uniform sampler2D u_CloudShade;
+            uniform vec4 u_DomeAtTo;
+            uniform vec4 u_CloudLight;  // xyz towards the sun or moon, w 1 = the dome lacks the clouds close by
+            uniform vec4 u_Place;       // both as the frame slots atmos_CloudShadow and atmos_CloudShadow2 have them, at full strength
+            uniform vec4 u_Ray;
+            out vec4 fragColor;
+
+            float hidden(vec3 dir) {
+                float dist = dome_dist(textureLod(u_DomeTo, dome_uv(dir, u_DomeAtTo.w), 0.0).a);
+                vec3 from = normalize(u_DomeAtTo.xyz + dir * dist);
+                if (u_DomeAtTo.w < 1.5 && (u_DomeAtTo.w > 0.5 ? from.y > 0.0 : from.y < 0.0)) {
+                    return 0.0;
+                }
+                float c = textureLod(u_DomeTo, dome_uv(from, u_DomeAtTo.w), 0.0).b;
+                return c * c;
+            }
+
+            void main() {
+                // the middle and four places on the edge of the disc
+                vec3 side = normalize(cross(u_CloudLight.xyz, vec3(0.0, 0.0, 1.0))) * 0.012;
+                vec3 up = cross(u_CloudLight.xyz, side);
+                float c = 0.2 * (hidden(u_CloudLight.xyz) + hidden(normalize(u_CloudLight.xyz + side)) + hidden(normalize(u_CloudLight.xyz - side))
+                        + hidden(normalize(u_CloudLight.xyz + up)) + hidden(normalize(u_CloudLight.xyz - up)));
+                float left = textureLod(u_CloudShade, u_Place.xy + u_Ray.yz * u_Ray.x * u_Place.z, 0.0).r;
+                float light = 1.0 - clamp(1.0 + u_Ray.x * u_Ray.w, 0.0, 1.0) * (1.0 - left);
+                fragColor = vec4(u_CloudLight.w > 0.5 ? max(c, 1.0 - light) : c, light, 0.0, 1.0);
             }
             """;
 

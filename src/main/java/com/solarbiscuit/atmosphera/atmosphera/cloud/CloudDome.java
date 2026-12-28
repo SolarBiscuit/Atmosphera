@@ -20,7 +20,7 @@ import org.lwjgl.opengl.GL20C;
  * no slower. Nothing is random and nothing is added up over time. Render thread.
  */
 final class CloudDome {
-    private static final int SUN_SIZE = 512;
+    static final int SUN_SIZE = 512;
     private static final double SUN_SECONDS = 1.0;
     /** Blocks above and below the deck at which the dome shows all directions instead of half of them. */
     private static final float MARGIN = 48f;
@@ -152,6 +152,7 @@ final class CloudDome {
     private static final Pace PACE = new Pace();
     private static int cuts;
     private static long finished;
+    private static long suns;
     private static Quality quality = Quality.MEDIUM;
     private static CloudOptions.Shape shape = CloudOptions.Shape.DEFAULT;
 
@@ -208,6 +209,7 @@ final class CloudDome {
         }
         if (drawingSun != null && strip(drawingSun, SUN, "atmosphera_clouds_sun", SUN_SIZE, sunShare)) {
             sun = drawingSun;
+            suns++;
             drawingSun = null;
         }
         if (sun == null) {
@@ -406,6 +408,21 @@ final class CloudDome {
     /** The fraction: large coordinates are reduced here, in double precision. */
     static float part(double x) {
         return (float) (x - Math.floor(x));
+    }
+
+    /** The sun map, or 0. */
+    static int sunTexture() {
+        return sun == null ? 0 : sun.target.texture();
+    }
+
+    /** Sun maps finished since the start: the ground's shadows are made anew with each. */
+    static long suns() {
+        return suns;
+    }
+
+    /** The newest dome lacks the clouds round the camera, which the near march draws. */
+    static boolean nearIsOut() {
+        return to != null && to.start > 0f;
     }
 
     static int toTexture() {

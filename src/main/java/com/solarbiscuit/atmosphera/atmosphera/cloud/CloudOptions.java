@@ -47,6 +47,9 @@ public final class CloudOptions {
     private static AtmosOption<Boolean> forecast;
     private static AtmosOption<Double> biomes;
     private static AtmosOption<String> tint;
+    private static AtmosOption<Boolean> shadows;
+    private static AtmosOption<Double> shadowStrength;
+    private static AtmosOption<Boolean> moonShadows;
     private static AtmosOption<Double> night;
     private static AtmosOption<Double> rainDark;
     private static AtmosOption<Integer> planet;
@@ -57,6 +60,11 @@ public final class CloudOptions {
     /** What a drawn dome is made with: with another one, all of them are drawn anew. */
     record Shape(float height, float density, float curve) {
         static final Shape DEFAULT = new Shape(96f, CloudPass.DENSITY, CloudPass.CURVE);
+    }
+
+    /** What the clouds do to the light of the world: shadows 0 = none .. 1 natural. */
+    record Links(float shadows, boolean moon) {
+        static final Links DEFAULT = new Links(0.5f, true);
     }
 
     /** What only colors the finished picture: it applies in the next frame. */
@@ -85,6 +93,7 @@ public final class CloudOptions {
     private static CloudClimate.Settings settings = CloudClimate.Settings.DEFAULT;
     private static Shape shape = Shape.DEFAULT;
     private static Look look = Look.DEFAULT;
+    private static Links links = Links.DEFAULT;
     private static CloudDome.Quality tier = CloudDome.Quality.MEDIUM;
 
     private CloudOptions() {
@@ -152,6 +161,12 @@ public final class CloudOptions {
         life = config.percent("life_speed", 1.0, 0.0, 4.0, ChangeTier.LIVE, "Cloud life speed",
                 "How fast clouds grow and fade: one lasts about half an hour at 100%. 0% keeps each as it is.");
 
+        config.subheading("light", "Light on the world");
+        shadows = config.toggle("shadows", true, ChangeTier.LIVE, "Cloud shadows",
+                "Clouds throw their shadow on the land, far land, water, entities and light shafts, and hide the sun's rays and lens flare. Needs the mod Lumis.");
+        shadowStrength = config.percent("shadow_strength", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Cloud shadow strength",
+                "How dark the shadows are. 100% is natural: no direct sunlight under a thick cloud. Low sun makes them fade.");
+
         config.subheading("weather", "Weather and other mods");
         weather = config.percent("weather", 1.0, 0.0, 1.0, ChangeTier.LIVE, "Weather's effect",
                 "How much rain and thunder change the clouds. 0%: always fair-weather clouds.");
@@ -165,6 +180,8 @@ public final class CloudOptions {
                 "Distant Horizons draws a cloud layer of its own. It is hidden while Atmosphera's clouds show; its setting is never changed.");
 
         config.fileOnly(true);
+        moonShadows = config.toggle("moon_shadows", true, ChangeTier.LIVE, "Cloud shadows from the moon",
+                "Clouds throw shadows in moonlight too.");
         tint = config.color("tint", "#FFFFFF", ChangeTier.LIVE, "Cloud tint", "A color every cloud is multiplied by. White changes nothing.");
         night = config.percent("night_brightness", 1.0, 0.0, 3.0, ChangeTier.LIVE, "Night cloud brightness",
                 "How bright the clouds are at night, on top of the brightness above.");
@@ -198,6 +215,7 @@ public final class CloudOptions {
         now = now * 31L + seed.get();
         now = now * 31L + tint.rgb();
         now = now * 31L + quality.get().ordinal() * 4 + (near.get() ? 2 : 0) + (forecast.get() ? 1 : 0);
+        now = now * 31L + (shadows.get() ? 2 : 0) + (moonShadows.get() ? 1 : 0);
         if (now == seen) {
             return false;
         }
@@ -206,6 +224,7 @@ public final class CloudOptions {
                 new CloudClimate.Kinds(f(cumulus), f(small), f(sheets), f(rainDeck), f(towers)), forecast.get(), seed.get());
         shape = new Shape(height.get(), CloudPass.DENSITY * f(opacity), 1f / planet.get());
         look = new Look(f(brightness), f(color), f(rim), f(haze), f(night), f(rainDark), tint.rgb(), distance.get());
+        links = new Links(shadows.get() ? f(shadowStrength) : 0f, moonShadows.get());
         tier = tier(quality.get()).with(near.get(), f(refresh));
         return true;
     }
@@ -217,7 +236,7 @@ public final class CloudOptions {
     /** Set up at the first use, when every option is there. */
     private static final class Numbers {
         static final List<AtmosOption<Double>> ALL = List.of(amount, size, depth, opacity, brightness, color, rim, haze, cumulus,
-                small, sheets, rainDeck, towers, drift, life, weather, biomes, night, rainDark, refresh);
+                small, sheets, rainDeck, towers, drift, life, weather, biomes, night, rainDark, refresh, shadowStrength);
     }
 
     static CloudDome.Quality tier(Quality name) {
@@ -238,6 +257,10 @@ public final class CloudOptions {
 
     static Look look() {
         return look;
+    }
+
+    static Links links() {
+        return links;
     }
 
     static CloudDome.Quality tier() {

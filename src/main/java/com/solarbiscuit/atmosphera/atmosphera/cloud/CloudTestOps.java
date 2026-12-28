@@ -74,6 +74,10 @@ public final class CloudTestOps {
         out.addProperty("allocated", CloudMap.allocated());
         out.addProperty("dome_age", CloudDome.age());
         out.addProperty("domes", CloudDome.drawn());
+        float[] place = new float[4];
+        out.addProperty("shadow", CloudShade.INSTANCE.shadow(place, new float[4]) ? place[3] : 0f);
+        out.addProperty("sun_cover", com.solarbiscuit.atmosphera.lib.world.CloudCover.cover());
+        out.addProperty("sun_light", com.solarbiscuit.atmosphera.lib.world.CloudCover.light());
         return out;
     }
 }

@@ -26,6 +26,9 @@ public final class CloudLight {
     /** The sky's light on the clouds, rgb, and the strength of the bright rim. */
     public final float[] sky = new float[4];
 
+    /** The light is the sun's, not the moon's. */
+    public boolean day;
+
     private final float[] zenith = new float[3];
     private final float[] horizon = new float[3];
 
@@ -36,7 +39,7 @@ public final class CloudLight {
      * @param rain    0..1; thick weather lets less light through
      */
     public void set(float sunX, float sunY, float sunZ, double height, float moon, float rain, float exposure) {
-        boolean day = SkyModel.sunlight(height, sunY, sun) && Math.max(sun[0], Math.max(sun[1], sun[2])) > 1e-3f || sunY > 0f;
+        day = SkyModel.sunlight(height, sunY, sun) && Math.max(sun[0], Math.max(sun[1], sun[2])) > 1e-3f || sunY > 0f;
         float side = day ? 1f : -1f;
         glow[0] = sunX * side;
         glow[1] = sunY * side;

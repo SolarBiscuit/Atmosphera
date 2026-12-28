@@ -90,6 +90,9 @@ public final class CloudPass {
     /** The last frame the clouds were there in, seen or hidden by water round the camera. */
     private static long drawnFrame = -10L;
     private static boolean nearDrawn;
+    /** World height of the clouds' base. */
+    private static double baseY;
+    private static long probedNanos;
     private static long gameFrame = -10L;
     private static Class<?> effects;
     private static boolean ownClouds;
@@ -100,6 +103,7 @@ public final class CloudPass {
     public static void register() {
         feature = AtmosFeature.builder(Atmosphera.MOD_ID, "clouds").uses(AtmosFeature.Uses.WORLD_PASS).switchedBy(CloudOptions.clouds).register();
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, -5, "atmosphera_clouds", CloudPass::render);
+        com.solarbiscuit.atmosphera.lib.world.CloudCover.register(feature, CloudShade.INSTANCE);
         LodHostClouds.register(Atmosphera.MOD_ID, () -> CloudOptions.hideLodClouds.get() && drawing());
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent e) -> {
             // under the loading screen the settings may not be there yet
@@ -125,6 +129,20 @@ public final class CloudPass {
     public static boolean drawing() {
         return feature != null && (AtmosClient.frame() - drawnFrame <= 2L
                 || graceNanos != 0L && feature.isActive() && quality != null && System.nanoTime() - graceNanos < 0L);
+    }
+
+    /** The clouds were there this frame or just before it. */
+    static boolean shown() {
+        return feature != null && feature.isActive() && AtmosClient.frame() - drawnFrame <= 2L;
+    }
+
+    /** The light on them as last worked out. */
+    static CloudLight light() {
+        return LIGHT;
+    }
+
+    static double baseY() {
+        return baseY;
     }
 
     /** These clouds are off by the player's choice, or cannot be drawn in this graphics mode: the game's have the sky. */
@@ -264,6 +282,11 @@ public final class CloudPass {
                 return;
             }
             drawnFrame = frame;
+            baseY = base + camera.y;
+            long now = System.nanoTime();
+            CloudShade.renew();
+            CloudShade.probe(airX, -base, airZ, base, LIGHT, Math.min(0.5f, (now - probedNanos) / 1e9f));
+            probedNanos = now;
             if (CameraFluid.get() != FogType.NONE) {
                 return;
             }
@@ -372,6 +395,7 @@ public final class CloudPass {
     public static void release(boolean closing) {
         FLAT.release();
         JOIN.release();
+        CloudShade.release();
         CloudDome.release();
         CloudNoise.release();
         CloudMap.release(closing);
