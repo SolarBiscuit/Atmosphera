@@ -17,6 +17,9 @@ public final class CloudOptions {
     /** The names of {@link CloudDome.Quality} for the player. */
     public enum Quality { LOW, MEDIUM, HIGH }
 
+    /** The size of the map the water reads; its width is 128 times 2 to the place in this list. */
+    public enum Mirror { AUTO, SMALL, MEDIUM, LARGE }
+
     /** What the sky shows while these clouds are off. */
     public enum Instead { MINECRAFT, RESOURCE_PACK, NONE }
 
@@ -50,6 +53,11 @@ public final class CloudOptions {
     private static AtmosOption<Boolean> shadows;
     private static AtmosOption<Double> shadowStrength;
     private static AtmosOption<Boolean> moonShadows;
+    private static AtmosOption<Boolean> water;
+    private static AtmosOption<Mirror> mirror;
+    private static AtmosOption<Double> lightning;
+    private static AtmosOption<Integer> reach;
+    private static AtmosOption<Double> skybox;
     private static AtmosOption<Double> night;
     private static AtmosOption<Double> rainDark;
     private static AtmosOption<Integer> planet;
@@ -63,8 +71,13 @@ public final class CloudOptions {
     }
 
     /** What the clouds do to the light of the world: shadows 0 = none .. 1 natural. */
-    record Links(float shadows, boolean moon) {
-        static final Links DEFAULT = new Links(0.5f, true);
+    record Links(float shadows, boolean moon, Mirror water, float lightning, float reach, float skybox) {
+        static final Links DEFAULT = new Links(0.5f, true, Mirror.AUTO, 1f, 400f, 0.5f);
+
+        /** The width of the map for the water, 0 = none. */
+        int mirror(CloudDome.Quality quality) {
+            return water == null ? 0 : water == Mirror.AUTO ? quality.mirror() : 128 << water.ordinal();
+        }
     }
 
     /** What only colors the finished picture: it applies in the next frame. */
@@ -167,6 +180,11 @@ public final class CloudOptions {
         shadowStrength = config.percent("shadow_strength", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Cloud shadow strength",
                 "How dark the shadows are. 100% is natural: no direct sunlight under a thick cloud. Low sun makes them fade.");
 
+        water = config.toggle("in_water", true, ChangeTier.LIVE, "Clouds in water",
+                "Lakes, the sea, puddles and far water mirror the clouds. Needs the mod Torrente (or Lumis for wet ground).");
+        lightning = config.percent("lightning", 1.0, 0.0, 1.0, ChangeTier.LIVE, "Lightning in clouds",
+                "How brightly a bolt lights the clouds round it. The game's \"Hide Lightning Flashes\" turns it off too.");
+
         config.subheading("weather", "Weather and other mods");
         weather = config.percent("weather", 1.0, 0.0, 1.0, ChangeTier.LIVE, "Weather's effect",
                 "How much rain and thunder change the clouds. 0%: always fair-weather clouds.");
@@ -182,6 +200,17 @@ public final class CloudOptions {
         config.fileOnly(true);
         moonShadows = config.toggle("moon_shadows", true, ChangeTier.LIVE, "Cloud shadows from the moon",
                 "Clouds throw shadows in moonlight too.");
+        config.cost("video memory: SMALL 0.25 MB, MEDIUM 1 MB, LARGE 4 MB.");
+        mirror = config.choice("water_map", Mirror.AUTO, ChangeTier.LIVE, "Size of the clouds in water",
+                "How sharp the mirrored clouds are.",
+                "by the cloud quality: SMALL on LOW, else MEDIUM.",
+                "256 x 128 points for the whole sky.",
+                "512 x 256.",
+                "1024 x 512.");
+        reach = config.slider("lightning_reach", 400, 100, 1500, 50, ChangeTier.LIVE, "Reach of lightning",
+                "How far a bolt lights the clouds round it (blocks).");
+        skybox = config.percent("skybox_color", 0.5, 0.0, 1.0, ChangeTier.LIVE, "Skybox color on clouds",
+                "Over a skybox of a resource pack, such as Dramatic Skies, the clouds take this much of its light. 0%: they keep Atmosphera's own.");
         tint = config.color("tint", "#FFFFFF", ChangeTier.LIVE, "Cloud tint", "A color every cloud is multiplied by. White changes nothing.");
         night = config.percent("night_brightness", 1.0, 0.0, 3.0, ChangeTier.LIVE, "Night cloud brightness",
                 "How bright the clouds are at night, on top of the brightness above.");
@@ -216,6 +245,8 @@ public final class CloudOptions {
         now = now * 31L + tint.rgb();
         now = now * 31L + quality.get().ordinal() * 4 + (near.get() ? 2 : 0) + (forecast.get() ? 1 : 0);
         now = now * 31L + (shadows.get() ? 2 : 0) + (moonShadows.get() ? 1 : 0);
+        now = now * 31L + (water.get() ? 8 : 0) + mirror.get().ordinal();
+        now = now * 31L + reach.get();
         if (now == seen) {
             return false;
         }
@@ -224,7 +255,8 @@ public final class CloudOptions {
                 new CloudClimate.Kinds(f(cumulus), f(small), f(sheets), f(rainDeck), f(towers)), forecast.get(), seed.get());
         shape = new Shape(height.get(), CloudPass.DENSITY * f(opacity), 1f / planet.get());
         look = new Look(f(brightness), f(color), f(rim), f(haze), f(night), f(rainDark), tint.rgb(), distance.get());
-        links = new Links(shadows.get() ? f(shadowStrength) : 0f, moonShadows.get());
+        links = new Links(shadows.get() ? f(shadowStrength) : 0f, moonShadows.get(), water.get() ? mirror.get() : null, f(lightning),
+                reach.get(), f(skybox));
         tier = tier(quality.get()).with(near.get(), f(refresh));
         return true;
     }
@@ -236,7 +268,7 @@ public final class CloudOptions {
     /** Set up at the first use, when every option is there. */
     private static final class Numbers {
         static final List<AtmosOption<Double>> ALL = List.of(amount, size, depth, opacity, brightness, color, rim, haze, cumulus,
-                small, sheets, rainDeck, towers, drift, life, weather, biomes, night, rainDark, refresh, shadowStrength);
+                small, sheets, rainDeck, towers, drift, life, weather, biomes, night, rainDark, refresh, shadowStrength, lightning, skybox);
     }
 
     static CloudDome.Quality tier(Quality name) {

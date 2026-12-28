@@ -18,6 +18,7 @@ public final class CloudTestOps {
                         + " are drawn, if the game draws its own, if the near ones are drawn, and the newest dome's age in seconds",
                 args -> state());
         op("clouds_freeze", "on: true holds the clouds' clock where it is (or at seconds), false lets it run", CloudTestOps::freeze);
+        op("clouds_flash", "dx, dz: lightning that stays, so many blocks from the camera; without them it goes", CloudTestOps::flash);
         op("clouds_step", "seconds: moves the held clock on by that much (under 8 without a cut)", CloudTestOps::step);
     }
 
@@ -29,6 +30,11 @@ public final class CloudTestOps {
     private static JsonObject freeze(JsonObject args) {
         boolean on = !args.has("on") || args.get("on").getAsBoolean();
         CloudMap.hold(!on ? Double.NaN : args.has("seconds") ? number(args, "seconds") : CloudMap.seconds());
+        return state();
+    }
+
+    private static JsonObject flash(JsonObject args) {
+        CloudBolts.hold(args.has("dx") ? number(args, "dx") : Double.NaN, args.has("dz") ? number(args, "dz") : 0.0);
         return state();
     }
 
@@ -76,6 +82,8 @@ public final class CloudTestOps {
         out.addProperty("domes", CloudDome.drawn());
         float[] place = new float[4];
         out.addProperty("shadow", CloudShade.INSTANCE.shadow(place, new float[4]) ? place[3] : 0f);
+        out.addProperty("flash", CloudPass.flash());
+        out.addProperty("mirror", CloudMirror.texture() != 0);
         out.addProperty("sun_cover", com.solarbiscuit.atmosphera.lib.world.CloudCover.cover());
         out.addProperty("sun_light", com.solarbiscuit.atmosphera.lib.world.CloudCover.light());
         return out;

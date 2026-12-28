@@ -26,14 +26,14 @@ final class CloudDome {
     private static final float MARGIN = 48f;
 
     /** What a quality changes: sharpness and work, never a shape. */
-    record Quality(int cells, int steps, double seconds, int nearPart, int farPart) {
-        static final Quality LOW = new Quality(1024, 64, 0.5, 0, 2);
-        static final Quality MEDIUM = new Quality(1536, 96, 0.25, 6, 2);
-        static final Quality HIGH = new Quality(2048, 128, 0.25, 2, 2);
+    record Quality(int cells, int steps, double seconds, int nearPart, int farPart, int mirror) {
+        static final Quality LOW = new Quality(1024, 64, 0.5, 0, 2, 256);
+        static final Quality MEDIUM = new Quality(1536, 96, 0.25, 6, 2, 512);
+        static final Quality HIGH = new Quality(2048, 128, 0.25, 2, 2, 512);
 
         /** The same with the player's own choices. {@code often}: 2 draws a dome in half the time. */
         Quality with(boolean close, float often) {
-            return new Quality(cells, steps, seconds / often, close ? nearPart : 0, farPart);
+            return new Quality(cells, steps, seconds / often, close ? nearPart : 0, farPart, mirror);
         }
 
         /** The clouds round the camera are drawn each frame, at the picture's size over {@link #nearPart}. */
@@ -120,15 +120,15 @@ final class CloudDome {
             "u_CloudSun", "u_CloudLight", "u_Dome");
 
     private static final PostProgram FAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera far clouds", "Atmosphera clouds",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.FAR_DRAW,
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.READ + CloudGlsl.FAR_DRAW,
             "u_DomeFrom", "u_DomeTo", "u_NearMap", "u_DomeAtFrom", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj",
-            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze");
+            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_Bolt", "u_BoltReach");
     private static final PostProgram NEAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera near clouds", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.DENSITY + CloudGlsl.SUN
             + CloudGlsl.LOOK + CloudGlsl.MARCH + CloudGlsl.NEAR_DRAW,
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay",
             "u_CloudSun", "u_CloudLight", "u_Depth", "u_InvViewProj", "u_Near", "u_NearCell",
-            "u_Glow", "u_CloudSunColor", "u_CloudSkyColor");
+            "u_Glow", "u_CloudSunColor", "u_CloudSkyColor", "u_Bolt", "u_BoltReach");
     /** Blocks round the camera the dome leaves to the near march, while the deck is closer than that. */
     static final float NEAR_RADIUS = 192f;
     /** Enough for a ray that stays in thin cloud all the way: with 24 it ended there and left holes. */
@@ -257,10 +257,7 @@ final class CloudDome {
         }
         if (program == SUN && view.drawn == 0) {
             // 0.25.2: the map repeats like the clouds it is of; a target of the library ends at its edge, and clouds beyond it had the edge's shade
-            CloudPass.bind(4, view.target.texture());
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
-            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL11C.GL_REPEAT);
-            CloudPass.bind(4, 0);
+            CloudPass.repeat(view.target.texture(), true, true);
         }
         view.rows += share * cells;
         int rows = Math.min(cells, (int) Math.ceil(view.rows)) - view.drawn;
@@ -347,6 +344,7 @@ final class CloudDome {
         GL20C.glUniform4f(NEAR.u(14), light.glow[0], light.glow[1], light.glow[2], 0f);
         GL20C.glUniform4fv(NEAR.u(15), light.sun);
         GL20C.glUniform4fv(NEAR.u(16), light.sky);
+        CloudPass.bolts(NEAR, 17);
         GpuTimers.begin("atmosphera_clouds_near");
         GlslPrograms.drawFullscreen();
         GpuTimers.end("atmosphera_clouds_near");
@@ -389,6 +387,7 @@ final class CloudDome {
         GL20C.glUniform4fv(FAR.u(8), light.sun);
         GL20C.glUniform4fv(FAR.u(9), light.sky);
         GL20C.glUniform1f(FAR.u(10), haze);
+        CloudPass.bolts(FAR, 11);
         GpuTimers.begin("atmosphera_clouds_far");
         GlslPrograms.drawFullscreen();
         GpuTimers.end("atmosphera_clouds_far");

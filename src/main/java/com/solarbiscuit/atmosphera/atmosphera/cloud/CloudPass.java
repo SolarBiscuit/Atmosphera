@@ -93,6 +93,8 @@ public final class CloudPass {
     /** World height of the clouds' base. */
     private static double baseY;
     private static long probedNanos;
+    private static final float[] BOLTS = new float[4 * CloudBolts.MOST];
+    private static boolean boltsThere;
     private static long gameFrame = -10L;
     private static Class<?> effects;
     private static boolean ownClouds;
@@ -104,6 +106,8 @@ public final class CloudPass {
         feature = AtmosFeature.builder(Atmosphera.MOD_ID, "clouds").uses(AtmosFeature.Uses.WORLD_PASS).switchedBy(CloudOptions.clouds).register();
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, -5, "atmosphera_clouds", CloudPass::render);
         com.solarbiscuit.atmosphera.lib.world.CloudCover.register(feature, CloudShade.INSTANCE);
+        com.solarbiscuit.atmosphera.lib.world.SkyView.registerOver(feature, CloudMirror::texture);
+        MinecraftForge.EVENT_BUS.addListener(CloudBolts::seen);
         LodHostClouds.register(Atmosphera.MOD_ID, () -> CloudOptions.hideLodClouds.get() && drawing());
         MinecraftForge.EVENT_BUS.addListener((TickEvent.RenderTickEvent e) -> {
             // under the loading screen the settings may not be there yet
@@ -269,7 +273,13 @@ public final class CloudPass {
         CloudOptions.Look look = CloudOptions.look();
         LIGHT.set(SunSource.dirX(), SunSource.dirY(), SunSource.dirZ(), 0.3, level.getMoonBrightness(),
                 level.getRainLevel(partial) * look.rainDark(), 1f);
+        CloudOptions.Links links = CloudOptions.links();
+        if (!com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass.drawn()) {
+            float[] fog = com.mojang.blaze3d.systems.RenderSystem.getShaderFogColor();
+            LIGHT.skybox(fog[0], fog[1], fog[2], links.skybox());
+        }
         look.apply(LIGHT, SunSource.dirY());
+        boltsThere = CloudBolts.fill(BOLTS, camera, base + camera.y, links.lightning(), System.nanoTime());
         double airX = camera.x - CloudMap.driftX();
         double airZ = camera.z - CloudMap.driftZ();
         GlStateSnapshot saved = GlStateSnapshot.save();
@@ -287,6 +297,8 @@ public final class CloudPass {
             CloudShade.renew();
             CloudShade.probe(airX, -base, airZ, base, LIGHT, Math.min(0.5f, (now - probedNanos) / 1e9f));
             probedNanos = now;
+            CloudMirror.draw(airX, -base, airZ, base > 0f ? base : base + THICKNESS < 0f ? -1f : 0f, LIGHT, look.haze() / HAZE,
+                    links.mirror(quality));
             if (CameraFluid.get() != FogType.NONE) {
                 return;
             }
@@ -381,6 +393,29 @@ public final class CloudPass {
         GlCalls.bindTexture(GL11C.GL_TEXTURE_2D, texture);
     }
 
+    /** Lets a texture repeat along its axes (a target of the library ends at its edges). */
+    static void repeat(int texture, boolean across, boolean along) {
+        bind(4, texture);
+        if (across) {
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
+        }
+        if (along) {
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL11C.GL_REPEAT);
+        }
+        bind(4, 0);
+    }
+
+    /** This frame's lightning, for a program that draws clouds: its places at uniform {@code first}, its reach after it. */
+    static void bolts(PostProgram program, int first) {
+        GL20C.glUniform4fv(program.u(first), BOLTS);
+        GL20C.glUniform1f(program.u(first + 1), 1f / CloudOptions.links().reach());
+    }
+
+    /** The strongest lightning now, for tests. */
+    static float flash() {
+        return boltsThere ? Math.max(BOLTS[3], BOLTS[7]) : 0f;
+    }
+
     static void bind3(int slot, int texture) {
         GL13C.glActiveTexture(PostUnits.texture(slot));
         GlCalls.bindTexture(GL12C.GL_TEXTURE_3D, texture);
@@ -389,6 +424,7 @@ public final class CloudPass {
     /** A world was left. */
     public static void forgetLevel() {
         CloudMap.forgetLevel();
+        CloudBolts.forget();
     }
 
     /** Frees everything (shader reload, clouds off, the game closing: then it waits for the thread). */
@@ -396,6 +432,7 @@ public final class CloudPass {
         FLAT.release();
         JOIN.release();
         CloudShade.release();
+        CloudMirror.release();
         CloudDome.release();
         CloudNoise.release();
         CloudMap.release(closing);

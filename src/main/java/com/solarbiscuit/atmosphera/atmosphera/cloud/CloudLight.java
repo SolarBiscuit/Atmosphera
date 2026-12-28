@@ -29,6 +29,21 @@ public final class CloudLight {
     /** The light is the sun's, not the moon's. */
     public boolean day;
 
+    /**
+     * Over another mod's skybox: a part of the sky's light on the clouds takes the color of its fog, as the screen shows it.
+     *
+     * @param part 0 none .. 1 all
+     */
+    public void skybox(float r, float g, float b, float part) {
+        if (part <= 0f) {
+            return;
+        }
+        for (int c = 0; c < 3; c++) {
+            double shown = Math.pow(Math.min(0.97f, Math.max(0f, c == 0 ? r : c == 1 ? g : b)), 2.2);
+            sky[c] = lerp(sky[c], (float) (-Math.log(1.0 - shown) / sun[3]), part);
+        }
+    }
+
     private final float[] zenith = new float[3];
     private final float[] horizon = new float[3];
 

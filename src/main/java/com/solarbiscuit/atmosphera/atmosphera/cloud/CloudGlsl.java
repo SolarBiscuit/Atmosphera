@@ -354,7 +354,8 @@ public final class CloudGlsl {
                     return;
                 }
                 vec4 c = cloud_march(dir, start, end, int(u_NearCell.x), u_NearCell.y);
-                fragColor = vec4(cloud_light(c.xyz, dir, u_Glow.xyz) * (1.0 - c.z), 1.0 - c.z);
+                vec3 light = cloud_flash(cloud_light(c.xyz, dir, u_Glow.xyz), dir * c.w, c.y / max(1.0 - c.z, 1e-4));
+                fragColor = vec4(light * (1.0 - c.z), 1.0 - c.z);
             }
             """;
 
@@ -367,6 +368,22 @@ public final class CloudGlsl {
             uniform vec4 u_CloudSunColor;  // rgb light of the sun or moon on the clouds, w exposure
             uniform vec4 u_CloudSkyColor;  // rgb light of the sky on them, w strength of the bright rim
             uniform float u_CloudHaze;     // 1 / the distance at which the air hides 63%
+
+            uniform vec4 u_Bolt[2];        // lightning: xyz from the camera, w its strength now
+            uniform float u_BoltReach;     // 1 / the blocks its light goes
+
+            // Lightning inside the clouds: white-blue round its place, and less where little of the sky's light gets to.
+            vec3 cloud_flash(vec3 color, vec3 at, float open) {
+                float glow = 0.0;
+                for (int i = 0; i < 2; i++) {
+                    if (u_Bolt[i].w > 0.0) {
+                        float d = length(at - u_Bolt[i].xyz) * u_BoltReach;
+                        float near = max(1.0 - d, 0.0);
+                        glow += 2.0 * u_Bolt[i].w * near * near / (1.0 + 6.0 * d * d);
+                    }
+                }
+                return color + (1.0 - color) * min(glow, 1.0) * (0.55 + 0.45 * clamp(open, 0.0, 1.0)) * vec3(0.82, 0.88, 1.0);
+            }
 
             float cloud_air(float dist) {
                 return exp(-dist * u_CloudHaze);
@@ -384,23 +401,8 @@ public final class CloudGlsl {
             }
             """;
 
-    /**
-     * The far clouds as finished color times cover, and the cover, at a part of the picture's size (0.25.2): the two domes, moved to where the
-     * camera is now, and their light. It knows nothing of the land, so nothing of it is smeared over an edge; {@link #JOIN} does.
-     */
-    public static final String FAR_DRAW = """
-            uniform sampler2D u_DomeFrom;
-            uniform sampler2D u_DomeTo;
-            uniform sampler2D u_NearMap;
-            uniform vec4 u_DomeAtFrom;  // xyz camera minus the dome's middle (blocks, in the air's own coordinates), w side
-            uniform vec4 u_DomeAtTo;
-            // x crossfade, y 1 = the clouds round the camera are in u_NearMap, z the deck's base over the camera (-1 above the deck, 0 inside), w the map's reach
-            uniform vec4 u_DomeMix;
-            uniform vec4 u_CloudLight;  // xyz towards the sun or moon, w 1 / the curve's radius
-            uniform mat4 u_InvViewProj;
-            in vec2 v_Uv;
-            out vec4 fragColor;
-
+    /** {@code dome_read(map, at, dir)}: a dome seen from beside its middle: light and cover, and the distance. */
+    public static final String READ = """
             float dome_at(sampler2D map, vec2 uv) {
                 return dome_dist(textureLod(map, uv, 0.0).a);
             }
@@ -436,6 +438,53 @@ public final class CloudGlsl {
                 }
                 return vec4(s.rgb * s.rgb, dome_dist(s.a));
             }
+            """;
+
+    /** The sky as the library's SkyView lays it out, with the clouds over it, for the water (0.25.11). */
+    public static final String MIRROR = """
+            uniform sampler2D u_DomeTo;
+            uniform sampler2D u_Sky;
+            uniform vec4 u_DomeAtTo;
+            uniform vec4 u_DomeMix;     // x 1 = u_Sky holds the sky, else it is another mod's; z and w as in the far pass
+            uniform vec4 u_CloudLight;
+            in vec2 v_Uv;
+            out vec4 fragColor;
+
+            void main() {
+                float azimuth = (v_Uv.x - 0.5) * 6.2831853;
+                float up = v_Uv.y * v_Uv.y * 1.5707963;
+                vec3 dir = vec3(cos(up) * cos(azimuth), sin(up), cos(up) * sin(azimuth));
+                vec3 sky = u_DomeMix.x > 0.5 ? textureLod(u_Sky, v_Uv, 0.0).rgb
+                        : mix(atmos_FogColor.rgb, atmos_SkyColor.rgb, smoothstep(0.0, 0.35, dir.y));
+                fragColor = vec4(sky, 1.0);
+                if (cloud_none(dir.y, u_DomeMix.w, u_DomeMix.z, u_CloudLight.w)) {
+                    return;
+                }
+                vec4 c = dome_read(u_DomeTo, u_DomeAtTo, dir);
+                if (c.b > 0.002) {
+                    float cover = c.b * cloud_air(c.a);
+                    vec3 light = cloud_flash(cloud_light(vec3(c.rg, 1.0 - c.b), dir, u_CloudLight.xyz), dir * c.a, c.g / c.b);
+                    fragColor.rgb = mix(sky, light, cover);
+                }
+            }
+            """;
+
+    /**
+     * The far clouds as finished color times cover, and the cover, at a part of the picture's size (0.25.2): the two domes, moved to where the
+     * camera is now, and their light. It knows nothing of the land, so nothing of it is smeared over an edge; {@link #JOIN} does.
+     */
+    public static final String FAR_DRAW = """
+            uniform sampler2D u_DomeFrom;
+            uniform sampler2D u_DomeTo;
+            uniform sampler2D u_NearMap;
+            uniform vec4 u_DomeAtFrom;  // xyz camera minus the dome's middle (blocks, in the air's own coordinates), w side
+            uniform vec4 u_DomeAtTo;
+            // x crossfade, y 1 = the clouds round the camera are in u_NearMap, z the deck's base over the camera (-1 above the deck, 0 inside), w the map's reach
+            uniform vec4 u_DomeMix;
+            uniform vec4 u_CloudLight;  // xyz towards the sun or moon, w 1 / the curve's radius
+            uniform mat4 u_InvViewProj;
+            in vec2 v_Uv;
+            out vec4 fragColor;
 
             void main() {
                 fragColor = vec4(0.0);
@@ -450,7 +499,8 @@ public final class CloudGlsl {
                 vec4 c = mix(dome_read(u_DomeFrom, u_DomeAtFrom, dir), dome_read(u_DomeTo, u_DomeAtTo, dir), u_DomeMix.x);
                 if (c.b > 0.002) {
                     float cover = c.b * cloud_air(c.a);
-                    fragColor = vec4(cloud_light(vec3(c.rg, 1.0 - c.b), dir, u_CloudLight.xyz) * cover, cover);
+                    vec3 light = cloud_light(vec3(c.rg, 1.0 - c.b), dir, u_CloudLight.xyz);
+                    fragColor = vec4(cloud_flash(light, dir * c.a, c.g / c.b) * cover, cover);
                 }
             }
             """;
