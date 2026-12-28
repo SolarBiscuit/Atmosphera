@@ -65,11 +65,9 @@ public final class CloudPass {
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.FLAT,
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_Depth", "u_InvViewProj");
 
-    private static final PostProgram COMPOSITE = new PostProgram(Atmosphera.LOGGER, "Atmosphera clouds", "Atmosphera clouds",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.COMPOSITE,
-            "u_Depth", "u_DomeFrom", "u_DomeTo", "u_DomeAtFrom", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj",
-            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_NearMap",
-            "atmos_DhDepth", "u_Forward");
+    private static final PostProgram JOIN = new PostProgram(Atmosphera.LOGGER, "Atmosphera clouds", "Atmosphera clouds",
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + CloudGlsl.DOME + CloudGlsl.JOIN,
+            "u_Depth", "u_DomeTo", "u_NearMap", "u_FarMap", "atmos_DhDepth", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj", "u_Forward");
     /** The qualities a test takes in turn; empty: the player's. */
     private static final String[] CYCLE = DevFlags.text("clouds_cycle", "").isEmpty() ? new String[0] : DevFlags.text("clouds_cycle", "").split(",");
     private static final long HOLD = Long.parseLong(DevFlags.text("clouds_hold", "30")) * 1_000_000_000L;
@@ -262,7 +260,7 @@ public final class CloudPass {
             GL11C.glDepthMask(false);
             GL11C.glDisable(GL11C.GL_BLEND);
             CloudDome.update(airX, -base, airZ, LIGHT.shade, quality, CloudOptions.shape());
-            if (!CloudDome.ready() || !COMPOSITE.ready()) {
+            if (!CloudDome.ready() || !JOIN.ready()) {
                 return;
             }
             drawnFrame = frame;
@@ -271,38 +269,32 @@ public final class CloudPass {
             }
             // a pixel's width at distance 1
             float cell = 2f / (Math.max(0.1f, ctx.projection().m11()) * scene.height());
-            boolean near = CloudDome.near(airX, -base, airZ, scene.depthTexture(), scene.width(), scene.height(),
-                    GlScratch.mat4(ctx.invViewProjection()), cell);
+            float[] inverse = GlScratch.mat4(ctx.invViewProjection());
+            boolean near = CloudDome.near(airX, -base, airZ, scene.depthTexture(), scene.width(), scene.height(), inverse, cell, LIGHT);
             nearDrawn = near;
-            if (!RenderTargets.bindColorOnly(scene)) {
+            float under = base > 0f ? base : base + THICKNESS < 0f ? -1f : 0f;
+            if (!CloudDome.far(airX, -base, airZ, under, near, scene.width(), scene.height(), inverse, LIGHT, look.haze() / HAZE)
+                    || !RenderTargets.bindColorOnly(scene)) {
                 return;
             }
             GL11C.glViewport(0, 0, scene.width(), scene.height());
-            bind(0, scene.depthTexture());
-            bind(1, CloudDome.fromTexture());
-            bind(2, CloudDome.toTexture());
-            GlCalls.useProgram(COMPOSITE.id());
-            for (int i = 0; i < 3; i++) {
-                GL20C.glUniform1i(COMPOSITE.u(i), PostUnits.unit(i));
-            }
-            CloudDome.place(false, airX, -base, airZ, PLACE);
-            GL20C.glUniform4fv(COMPOSITE.u(3), PLACE);
-            CloudDome.place(true, airX, -base, airZ, PLACE);
-            GL20C.glUniform4fv(COMPOSITE.u(4), PLACE);
-            float under = base > 0f ? base : base + THICKNESS < 0f ? -1f : 0f;
-            GL20C.glUniform4f(COMPOSITE.u(5), CloudDome.fade(), near ? 1f : 0f, under, CloudMap.reach());
-            bind(3, near ? CloudDome.nearTexture() : 0);
-            GL20C.glUniform1i(COMPOSITE.u(11), PostUnits.unit(3));
             int dh = LodHost.depthTexture(frame);
+            bind(0, scene.depthTexture());
+            bind(1, CloudDome.toTexture());
+            bind(2, near ? CloudDome.nearTexture() : 0);
+            bind(3, CloudDome.farTexture());
             bind(4, dh);
-            GL20C.glUniform1i(COMPOSITE.u(12), PostUnits.unit(4));
+            GlCalls.useProgram(JOIN.id());
+            for (int i = 0; i < 5; i++) {
+                GL20C.glUniform1i(JOIN.u(i), PostUnits.unit(i));
+            }
+            CloudDome.place(true, airX, -base, airZ, PLACE);
+            GL20C.glUniform4fv(JOIN.u(5), PLACE);
+            GL20C.glUniform4f(JOIN.u(6), 0f, near ? 1f : 0f, under, CloudMap.reach());
+            GL20C.glUniform4f(JOIN.u(7), LIGHT.glow[0], LIGHT.glow[1], LIGHT.glow[2], CloudOptions.shape().curve());
+            GL20C.glUniformMatrix4fv(JOIN.u(8), false, inverse);
             var ahead = Minecraft.getInstance().gameRenderer.getMainCamera().getLookVector();
-            GL20C.glUniform4f(COMPOSITE.u(13), ahead.x(), ahead.y(), ahead.z(), dh != 0 ? 1f : 0f);
-            GL20C.glUniform4f(COMPOSITE.u(6), LIGHT.glow[0], LIGHT.glow[1], LIGHT.glow[2], CloudOptions.shape().curve());
-            GL20C.glUniformMatrix4fv(COMPOSITE.u(7), false, GlScratch.mat4(ctx.invViewProjection()));
-            GL20C.glUniform4fv(COMPOSITE.u(8), LIGHT.sun);
-            GL20C.glUniform4fv(COMPOSITE.u(9), LIGHT.sky);
-            GL20C.glUniform1f(COMPOSITE.u(10), look.haze() / HAZE);
+            GL20C.glUniform4f(JOIN.u(9), ahead.x(), ahead.y(), ahead.z(), dh != 0 ? 1f : 0f);
             GL11C.glEnable(GL11C.GL_BLEND);
             GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
             GpuTimers.begin("atmosphera_clouds_draw");
@@ -379,7 +371,7 @@ public final class CloudPass {
     /** Frees everything (shader reload, clouds off, the game closing: then it waits for the thread). */
     public static void release(boolean closing) {
         FLAT.release();
-        COMPOSITE.release();
+        JOIN.release();
         CloudDome.release();
         CloudNoise.release();
         CloudMap.release(closing);

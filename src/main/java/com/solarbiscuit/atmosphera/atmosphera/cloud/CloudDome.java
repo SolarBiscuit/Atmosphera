@@ -26,14 +26,14 @@ final class CloudDome {
     private static final float MARGIN = 48f;
 
     /** What a quality changes: sharpness and work, never a shape. */
-    record Quality(int cells, int steps, double seconds, int nearPart) {
-        static final Quality LOW = new Quality(1024, 64, 0.5, 0);
-        static final Quality MEDIUM = new Quality(1536, 96, 0.25, 4);
-        static final Quality HIGH = new Quality(2048, 128, 0.25, 2);
+    record Quality(int cells, int steps, double seconds, int nearPart, int farPart) {
+        static final Quality LOW = new Quality(1024, 64, 0.5, 0, 2);
+        static final Quality MEDIUM = new Quality(1536, 96, 0.25, 6, 2);
+        static final Quality HIGH = new Quality(2048, 128, 0.25, 2, 2);
 
         /** The same with the player's own choices. {@code often}: 2 draws a dome in half the time. */
         Quality with(boolean close, float often) {
-            return new Quality(cells, steps, seconds / often, close ? nearPart : 0);
+            return new Quality(cells, steps, seconds / often, close ? nearPart : 0, farPart);
         }
 
         /** The clouds round the camera are drawn each frame, at the picture's size over {@link #nearPart}. */
@@ -119,16 +119,26 @@ final class CloudDome {
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay",
             "u_CloudSun", "u_CloudLight", "u_Dome");
 
+    private static final PostProgram FAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera far clouds", "Atmosphera clouds",
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.FAR_DRAW,
+            "u_DomeFrom", "u_DomeTo", "u_NearMap", "u_DomeAtFrom", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj",
+            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze");
     private static final PostProgram NEAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera near clouds", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.DENSITY + CloudGlsl.SUN
-            + CloudGlsl.MARCH + CloudGlsl.NEAR_DRAW,
+            + CloudGlsl.LOOK + CloudGlsl.MARCH + CloudGlsl.NEAR_DRAW,
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay",
-            "u_CloudSun", "u_CloudLight", "u_Depth", "u_InvViewProj", "u_Near", "u_NearCell");
+            "u_CloudSun", "u_CloudLight", "u_Depth", "u_InvViewProj", "u_Near", "u_NearCell",
+            "u_Glow", "u_CloudSunColor", "u_CloudSkyColor");
     /** Blocks round the camera the dome leaves to the near march, while the deck is closer than that. */
     static final float NEAR_RADIUS = 192f;
     /** Enough for a ray that stays in thin cloud all the way: with 24 it ended there and left holes. */
     private static final int NEAR_STEPS = 32;
     private static RenderTargets.Target near;
+    private static RenderTargets.Target far;
+    private static final CloudMotion MOTION = new CloudMotion();
+    /** Drawing times from a dome's first strip to the middle of its time on show. */
+    private static final double SHOWN_AFTER = 2.0;
+    private static final float[] AT = new float[4];
 
     private static final View[] SUNS = {new View(), new View()};
     private static final View[] DOMES = {new View(), new View(), new View()};
@@ -161,7 +171,8 @@ final class CloudDome {
      */
     static void update(double airX, double airY, double airZ, float[] light, Quality wanted, CloudOptions.Shape look) {
         long now = System.nanoTime();
-        double passed = Math.min(0.1, (now - lastNanos) / 1e9);
+        double since = (now - lastNanos) / 1e9;
+        double passed = Math.min(0.1, since);
         lastNanos = now;
         if (cuts != CloudMap.cuts() || !wanted.equals(quality) || !look.equals(shape)) {
             cuts = CloudMap.cuts();
@@ -171,6 +182,9 @@ final class CloudDome {
             if (near != null && !quality.near()) {
                 near.release();
             }
+        }
+        if (MOTION.see(airX, airY, airZ, since)) {
+            cut(); // teleported: what the domes show was seen from elsewhere
         }
         boolean cold = from == null;
         double work = PACE.take(passed, cold);
@@ -208,6 +222,11 @@ final class CloudDome {
                     drawing = view;
                 }
             }
+            // aimed at where the camera is in the middle of its time on show
+            double later = cold ? 0.0 : SHOWN_AFTER * quality.seconds;
+            airX += MOTION.ahead(0, later);
+            airY += MOTION.ahead(1, later);
+            airZ += MOTION.ahead(2, later);
             drawing.begin(airX, airY, airZ);
             drawing.lit = sun;
             drawing.side = airY < -MARGIN ? 0f : airY > CloudPass.THICKNESS + MARGIN ? 1f : 2f;
@@ -233,6 +252,13 @@ final class CloudDome {
         }
         if (!view.target.ensure(cells, cells)) {
             return false;
+        }
+        if (program == SUN && view.drawn == 0) {
+            // 0.25.2: the map repeats like the clouds it is of; a target of the library ends at its edge, and clouds beyond it had the edge's shade
+            CloudPass.bind(4, view.target.texture());
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL11C.GL_REPEAT);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL11C.GL_REPEAT);
+            CloudPass.bind(4, 0);
         }
         view.rows += share * cells;
         int rows = Math.min(cells, (int) Math.ceil(view.rows)) - view.drawn;
@@ -284,7 +310,7 @@ final class CloudDome {
      * Draws the clouds inside the ball round the camera, smaller than the scene; false when there are none to draw (the
      * deck is farther off, or the quality has no near march). The scene's framebuffer has to be bound again afterward.
      */
-    static boolean near(double airX, double airY, double airZ, int depth, int width, int height, float[] inverse, float cell) {
+    static boolean near(double airX, double airY, double airZ, int depth, int width, int height, float[] inverse, float cell, CloudLight light) {
         // the ball round the dome's middle does not reach the deck: from the ground nothing is drawn
         if (to == null || !quality.near() || to.start == 0f || to.airY <= -NEAR_RADIUS || to.airY >= CloudPass.THICKNESS + NEAR_RADIUS || !NEAR.ready()) {
             return false;
@@ -310,12 +336,65 @@ final class CloudDome {
         GL20C.glUniform4f(NEAR.u(7), sun.ray[0], sun.ray[1], sun.ray[2], 0f);
         GL20C.glUniform4f(NEAR.u(9), sun.light[0], sun.light[1], sun.light[2], shape.curve());
         GL20C.glUniformMatrix4fv(NEAR.u(11), false, inverse);
-        GL20C.glUniform4f(NEAR.u(12), (float) (airX - to.airX), (float) (airY - to.airY), (float) (airZ - to.airZ), NEAR_RADIUS);
+        // Each dome leaves out the ball round its own middle. Ended between the two by the fade, what the march draws twice for one and not at all
+        // for the other cancels out; ended at the newer one's, a layer of cloud was missing in flight (up to 7 blocks at 30 a second).
+        double old = 1.0 - fade();
+        GL20C.glUniform4f(NEAR.u(12), (float) (airX - to.airX - (from.airX - to.airX) * old), (float) (airY - to.airY - (from.airY - to.airY) * old),
+                (float) (airZ - to.airZ - (from.airZ - to.airZ) * old), NEAR_RADIUS);
         GL20C.glUniform2f(NEAR.u(13), NEAR_STEPS, cell * part);
+        GL20C.glUniform4f(NEAR.u(14), light.glow[0], light.glow[1], light.glow[2], 0f);
+        GL20C.glUniform4fv(NEAR.u(15), light.sun);
+        GL20C.glUniform4fv(NEAR.u(16), light.sky);
         GpuTimers.begin("atmosphera_clouds_near");
         GlslPrograms.drawFullscreen();
         GpuTimers.end("atmosphera_clouds_near");
         return true;
+    }
+
+    /**
+     * Draws the far clouds with this frame's light at a part of the picture's size; false when they could not be drawn. The scene's framebuffer
+     * has to be bound again afterward.
+     *
+     * @param under  the deck's base over the camera, -1 above the deck, 0 inside
+     */
+    static boolean far(double airX, double airY, double airZ, float under, boolean nearDrawn, int width, int height, float[] inverse, CloudLight light,
+                       float haze) {
+        if (!FAR.ready()) {
+            return false;
+        }
+        if (far == null) {
+            far = RenderTargets.sized("atmosphera_clouds_far", GL11C.GL_RGBA8, true);
+        }
+        int part = quality.farPart();
+        if (!far.ensure((width + part - 1) / part, (height + part - 1) / part)) {
+            return false;
+        }
+        far.bindWrite();
+        com.solarbiscuit.atmosphera.lib.gpu.GlCalls.useProgram(FAR.id());
+        CloudPass.bind(0, from.target.texture());
+        CloudPass.bind(1, to.target.texture());
+        CloudPass.bind(2, nearDrawn ? near.texture() : 0);
+        for (int i = 0; i < 3; i++) {
+            GL20C.glUniform1i(FAR.u(i), PostUnits.unit(i));
+        }
+        place(false, airX, airY, airZ, AT);
+        GL20C.glUniform4fv(FAR.u(3), AT);
+        place(true, airX, airY, airZ, AT);
+        GL20C.glUniform4fv(FAR.u(4), AT);
+        GL20C.glUniform4f(FAR.u(5), fade(), nearDrawn ? 1f : 0f, under, CloudMap.reach());
+        GL20C.glUniform4f(FAR.u(6), light.glow[0], light.glow[1], light.glow[2], shape.curve());
+        GL20C.glUniformMatrix4fv(FAR.u(7), false, inverse);
+        GL20C.glUniform4fv(FAR.u(8), light.sun);
+        GL20C.glUniform4fv(FAR.u(9), light.sky);
+        GL20C.glUniform1f(FAR.u(10), haze);
+        GpuTimers.begin("atmosphera_clouds_far");
+        GlslPrograms.drawFullscreen();
+        GpuTimers.end("atmosphera_clouds_far");
+        return true;
+    }
+
+    static int farTexture() {
+        return far == null ? 0 : far.texture();
     }
 
     static int nearTexture() {
@@ -327,10 +406,6 @@ final class CloudDome {
     /** The fraction: large coordinates are reduced here, in double precision. */
     static float part(double x) {
         return (float) (x - Math.floor(x));
-    }
-
-    static int fromTexture() {
-        return from.target.texture();
     }
 
     static int toTexture() {
@@ -369,8 +444,12 @@ final class CloudDome {
         SUN.release();
         DOME.release();
         NEAR.release();
+        FAR.release();
         if (near != null) {
             near.release();
+        }
+        if (far != null) {
+            far.release();
         }
         for (View[] views : new View[][] {SUNS, DOMES}) {
             for (View view : views) {
@@ -380,5 +459,6 @@ final class CloudDome {
             }
         }
         cut();
+        MOTION.forget();
     }
 }
