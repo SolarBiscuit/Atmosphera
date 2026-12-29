@@ -1,5 +1,5 @@
 {
-  "image": "atmosphera:textures/night/silver_river.jpg",
+  "image": "atmosphera:textures/night/linealis.jpg",
   "projection": "dome",
   "width": 4096,
   "height": 4096,
@@ -10,6 +10,5 @@
   ],
   "exposure": 1.2194,
   "milky_way": true,
-  "weight": 1.0,
-  "source": "diirn1czb97e1.jpeg"
+  "weight": 1.0
 }

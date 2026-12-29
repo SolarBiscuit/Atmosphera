@@ -41,8 +41,8 @@ import java.util.concurrent.CompletableFuture;
 public final class NightSky {
     /** The built-in styles (resource packs may replace their images and numbers). */
     public enum Style {
-        AUTO("auto"), CLASSIC("classic"), VIOLET_CORE("violet_core"), SILVER_RIVER("silver_river"), AMETHYST("amethyst"),
-        TEAL_DUSK("teal_dusk"), FROST("frost"), ELECTRIC_BLUE("electric_blue"), ARCH("arch"), EMBER("ember");
+        AUTO("auto"), CLASSIC("classic"), VIOLET_CORE("violet_core"), LINEALIS("linealis"), AMETHYST("amethyst"),
+        TEAL_DUSK("teal_dusk"), FROSTED_SPACE("frosted_space"), ELECTRIC_BLUE("electric_blue"), ARCH("arch"), EMBER("ember");
 
         public final String id;
 
@@ -70,8 +70,8 @@ public final class NightSky {
     static final double DOME_RIM_DEGREES = 93.0;
 
 
-    private static final Style[] PHOTOS = {Style.VIOLET_CORE, Style.SILVER_RIVER, Style.AMETHYST, Style.TEAL_DUSK,
-            Style.FROST, Style.ELECTRIC_BLUE, Style.ARCH, Style.EMBER};
+    private static final Style[] PHOTOS = {Style.VIOLET_CORE, Style.LINEALIS, Style.AMETHYST, Style.TEAL_DUSK,
+            Style.FROSTED_SPACE, Style.ELECTRIC_BLUE, Style.ARCH, Style.EMBER};
     private static final int ROWS_PER_FRAME = 128;
     private static final Meta[] META = new Meta[PHOTOS.length];
     /** 0.19.0 (ATMOS-005): photos that could not be decoded; their nights are classic, and the other nights stay as they were. */

@@ -1,5 +1,5 @@
 {
-  "image": "atmosphera:textures/night/frost.jpg",
+  "image": "atmosphera:textures/night/frosted_space.jpg",
   "projection": "dome",
   "width": 4096,
   "height": 4096,
@@ -10,6 +10,5 @@
   ],
   "exposure": 0.4454,
   "milky_way": true,
-  "weight": 1.0,
-  "source": "hls2clq8o8701.jpg"
+  "weight": 1.0
 }

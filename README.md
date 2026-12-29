@@ -55,7 +55,7 @@ pack is on. `/atmosphera status` says what is resting and why.
 - **Stars** twinkle and turn with the night, with options for their amount, brightness, twinkle and speed.
 
 <p align="center">
-  <img src="docs/img/showcase/night-skies.jpg" alt="The eight night skies side by side: ember, violet core, amethyst, electric blue, arch, teal dusk, frost and silver river" width="100%">
+  <img src="docs/img/showcase/night-skies.jpg" alt="The eight night skies side by side: ember, violet core, amethyst, electric blue, arch, teal dusk, frosted space and linealis" width="100%">
 </p>
 
 ### Sky events
@@ -131,9 +131,13 @@ themselves.*
 - Under Fabulous graphics the clouds, the distant haze and rainbows are off.
 
 ## License
-**All Rights Reserved.** Copyright (C) 2026 SolarBiscuit. The source is public so it can be read. Unmodified jars may be
-included in modpacks with credit; everything else needs permission. See [`LICENSE`](LICENSE). The Atmosphera sky mod needs
-AtmospheraLib, which is a separate GPL-3.0 work.
+**LGPL-3.0-only.** Copyright (C) 2026 SolarBiscuit. You may use, change and share it, also in modpacks. If you distribute a changed
+version, its source has to stay open under the same license, with credit to SolarBiscuit and a link to this page. See
+[`LICENSE`](LICENSE), [`LICENSE.GPL-3.0`](LICENSE.GPL-3.0) and [`NOTICE`](NOTICE).
+
+The night sky photographs, telescope images and moon map are not covered by the LGPL: their terms and credits are in
+[`THIRD_PARTY_NOTICES.md`](src/main/resources/THIRD_PARTY_NOTICES.md). AtmospheraLib, which Atmosphera needs, is a separate mod under
+GPL-3.0-only.
 
 The Atmosphera sky mod is an independent project, not affiliated with Mojang Studios, Microsoft, Minecraft Forge, or the authors of any
 mod, resource pack or shaderpack it works with.

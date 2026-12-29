@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
  * service, through which Lumis and other mods learn what the sky looks like, and clouds (0.25.0).
  * Client-only; on a dedicated server it does nothing.
  * <p>
- * Copyright (C) 2026 SolarBiscuit. All Rights Reserved (see LICENSE).
+ * Copyright (C) 2026 SolarBiscuit. LGPL-3.0-only (see LICENSE and NOTICE).
  */
 @Mod(Atmosphera.MOD_ID)
 public final class Atmosphera {
@@ -29,6 +29,7 @@ public final class Atmosphera {
         convertSkyBrightness();
         renameLodDepth();
         convertFogSwitches();
+        renameNightSkies();
         // 0.19.0 (ATMOS-011): what names client classes is in a class of its own, which a server never loads
         AtmospheraClient.init(FMLJavaModLoadingContext.get().getModEventBus());
     }
@@ -60,6 +61,29 @@ public final class Atmosphera {
         com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(MOD_ID + "-client.toml", "dawn_mist", "air",
                 java.util.regex.Pattern.compile("(?m)^(\\s*)(morning_mist\\s*=\\s*(?:true|false))"),
                 old -> old.endsWith("true") ? "dawn_mist = 1.0" : "dawn_mist = 0.0", LOGGER, "dawn mist option");
+    }
+
+    /** 0.25.13: the night skies Silver River and Frost are Linealis and Frosted Space now; also in saved profiles. */
+    private static void renameNightSkies() {
+        java.util.List<String> files = new java.util.ArrayList<>(java.util.List.of(MOD_ID + "-client.toml"));
+        com.solarbiscuit.atmosphera.lib.options.Profiles.list().forEach(name -> files.add("profiles/" + name + ".toml"));
+        for (String file : files) {
+            com.solarbiscuit.atmosphera.lib.options.ConfigMigration.Change change =
+                    com.solarbiscuit.atmosphera.lib.options.ConfigMigration.rewrite(file, "night_sky_names", null, NIGHT_SKY_VALUE,
+                            Atmosphera::nightSkyName, LOGGER, "night sky style");
+            if (change != null) {
+                LOGGER.info("[Atmosphera] Atmosphera 0.25.13 renamed the night sky {} to {} in {} (same picture).",
+                        change.before(), change.after(), file);
+            }
+        }
+    }
+
+    /** The saved night sky style, when it is one of the two old names. */
+    static final java.util.regex.Pattern NIGHT_SKY_VALUE =
+            java.util.regex.Pattern.compile("(?mi)^([^#\\r\\n]*\\bnight_style\"?\\s*=\\s*\")(SILVER_RIVER|FROST)(?=\")");
+
+    static String nightSkyName(String old) {
+        return old.equalsIgnoreCase("FROST") ? "FROSTED_SPACE" : "LINEALIS";
     }
 
     /**
