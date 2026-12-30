@@ -5,7 +5,6 @@ import com.solarbiscuit.atmosphera.lib.gpu.FrameUniforms;
 import com.solarbiscuit.atmosphera.lib.gpu.GlStateSnapshot;
 import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
-import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.client.AtmosClient;
@@ -85,9 +84,7 @@ public final class BowPass {
             GL11C.glEnable(GL11C.GL_BLEND);
             // scene * (1 - a) + light: the bows add light, Alexander's band takes a little away.
             GL14C.glBlendFuncSeparate(GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ZERO, GL11C.GL_ONE);
-            GpuTimers.begin("atmosphera_bows");
             GlslPrograms.drawFullscreen();
-            GpuTimers.end("atmosphera_bows");
             GL11C.glDisable(GL11C.GL_BLEND);
         } finally {
             GL13C.glActiveTexture(com.solarbiscuit.atmosphera.lib.gpu.PostUnits.texture(0));

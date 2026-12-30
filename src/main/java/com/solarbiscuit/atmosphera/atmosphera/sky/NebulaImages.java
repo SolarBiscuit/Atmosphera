@@ -9,7 +9,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import org.lwjgl.opengl.EXTTextureFilterAnisotropic;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
@@ -64,9 +63,8 @@ public final class NebulaImages {
     private static final long KEEP_NANOS = 60_000_000_000L;
     private static final float FADE_IN_SECONDS = 1.5f;
 
-    private static List<ResourceLocation> images;
+    private static List<ResourceLocation> images = List.of();
     private static final Slot[] SLOT = {new Slot(0), new Slot(1), new Slot(2)};
-    private static boolean failedLogged;
 
     /** A decoded image (AtmospheraLib's StreamedImage, 0.14.2) with its mean color. */
     private static final class Decoded {
@@ -91,22 +89,35 @@ public final class NebulaImages {
     private NebulaImages() {
     }
 
-    /** The images found in the resource packs (listed once per resource reload). */
+    /** The images found in the resource packs at the last resource reload. */
     public static List<ResourceLocation> list() {
-        if (images == null) {
-            long start = System.nanoTime();
-            List<ResourceLocation> found = new ArrayList<>(Minecraft.getInstance().getResourceManager().listResources(FOLDER,
-                    id -> id.getPath().endsWith(".jpg") || id.getPath().endsWith(".jpeg") || id.getPath().endsWith(".png")).keySet());
-            found.sort(Comparator.comparing((ResourceLocation id) -> !Atmosphera.MOD_ID.equals(id.getNamespace()))
-                    .thenComparing(ResourceLocation::getNamespace).thenComparing(ResourceLocation::getPath));
-            images = List.copyOf(found);
-            Atmosphera.LOGGER.debug("[Atmosphera] {} nebula images listed in {} us", found.size(), (System.nanoTime() - start) / 1000);
-            if (found.isEmpty() && !failedLogged) {
-                failedLogged = true;
-                Atmosphera.LOGGER.info("[Atmosphera] Atmosphera found no nebula images under {}", FOLDER);
-            }
-        }
         return images;
+    }
+
+    /** Any thread. */
+    static List<ResourceLocation> find(ResourceManager manager) {
+        long start = System.nanoTime();
+        List<ResourceLocation> found;
+        try {
+            found = new ArrayList<>(manager.listResources(FOLDER,
+                    id -> id.getPath().endsWith(".jpg") || id.getPath().endsWith(".jpeg") || id.getPath().endsWith(".png")).keySet());
+        } catch (RuntimeException e) {
+            Atmosphera.LOGGER.warn("[Atmosphera] Could not list the nebula images: {}", e.toString());
+            return List.of();
+        }
+        found.sort(Comparator.comparing((ResourceLocation id) -> !Atmosphera.MOD_ID.equals(id.getNamespace()))
+                .thenComparing(ResourceLocation::getNamespace).thenComparing(ResourceLocation::getPath));
+        Atmosphera.LOGGER.debug("[Atmosphera] {} nebula images listed in {} us", found.size(), (System.nanoTime() - start) / 1000);
+        if (found.isEmpty()) {
+            Atmosphera.LOGGER.info("[Atmosphera] Atmosphera found no nebula images under {}", FOLDER);
+        }
+        return List.copyOf(found);
+    }
+
+    /** Render thread, at a resource reload: the pictures are read again too. */
+    static void packsRead(List<ResourceLocation> found) {
+        release();
+        images = found;
     }
 
     public static int count() {
@@ -171,12 +182,11 @@ public final class NebulaImages {
         return true;
     }
 
-    /** Frees every image and forgets the list (resource reload, shader reload). */
+    /** Frees every image; the list stays until the next resource reload (0.25.14). */
     public static void release() {
         for (Slot s : SLOT) {
             s.release();
         }
-        images = null; // 0.19.0: listed when next asked for; this listed all resource packs' files again, also at shutdown
     }
 
     /** One image: its decode, its strip upload and its texture. */
@@ -212,6 +222,9 @@ public final class NebulaImages {
                     freeTexture();
                 }
                 if (index < 0) {
+                    if (uploading != null) {
+                        freeTexture(); // 0.25.14: the same while it was uploaded: its pixels stayed for a minute
+                    }
                     // 0.19.0: its nebula went while it was decoded: up to 48 MB stayed until the next nebula
                     if (pending != null && pending.isDone()) {
                         dropPending();
@@ -363,17 +376,6 @@ public final class NebulaImages {
             image.mean[0] = (float) (r / n / 255.0);
             image.mean[1] = (float) (g / n / 255.0);
             image.mean[2] = (float) (b / n / 255.0);
-        }
-    }
-
-    /** Resource reloads: the list and the images are read again; the pack moon's disc is measured again. */
-    public static final class Loader implements ResourceManagerReloadListener {
-        @Override
-        public void onResourceManagerReload(ResourceManager manager) {
-            com.mojang.blaze3d.systems.RenderSystem.recordRenderCall(() -> {
-                release();
-                SkyPass.packMoonChanged();
-            });
         }
     }
 }

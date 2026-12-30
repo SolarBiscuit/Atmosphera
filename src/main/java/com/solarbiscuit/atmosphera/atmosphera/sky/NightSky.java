@@ -17,7 +17,6 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
-import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
 
@@ -62,7 +61,7 @@ public final class NightSky {
         }
     }
 
-    private record Meta(String id, ResourceLocation image, float fov, float[] tint, float exposure, boolean milkyWay,
+    record Meta(String id, ResourceLocation image, float fov, float[] tint, float exposure, boolean milkyWay,
                         float weight, boolean dome) {
     }
 
@@ -78,7 +77,6 @@ public final class NightSky {
     private static final boolean[] FAILED = new boolean[PHOTOS.length];
     /** 0.19.0: the photo starts to load when the sun is this low (sine, about 14 degrees): some 50 s before it can show. */
     private static final float LOAD_BELOW = 0.25f;
-    private static volatile boolean metaLoaded;
 
     private static int texture;
     private static int width;
@@ -114,9 +112,6 @@ public final class NightSky {
 
     /** Render thread, once a frame while the sky is drawn: picks the style and loads its photo. */
     public static void update(ClientLevel level) {
-        if (!metaLoaded) {
-            loadMeta();
-        }
         current = pick(level);
         int want = current;
         Detail detail = AtmospheraConfig.nightDetail.get();
@@ -397,23 +392,27 @@ public final class NightSky {
 
     // ------------------------------------------------------------------ loading
 
-    private static void loadMeta() {
-        metaLoaded = true;
-        var manager = Minecraft.getInstance().getResourceManager();
+    /** The styles' numbers, null for a style that is not there. Any thread. */
+    static Meta[] readMeta(ResourceManager manager) {
+        Meta[] out = new Meta[PHOTOS.length];
         for (int i = 0; i < PHOTOS.length; i++) {
             ResourceLocation id = new ResourceLocation(Atmosphera.MOD_ID, "night_styles/" + PHOTOS[i].id + ".json");
-            META[i] = null;
-            FAILED[i] = false;
             try {
                 Resource resource = manager.getResource(id).orElse(null);
-                if (resource == null) {
-                    continue;
+                if (resource != null) {
+                    out[i] = parse(PHOTOS[i].id, AtmosJson.read(resource));
                 }
-                META[i] = parse(PHOTOS[i].id, AtmosJson.read(resource));
             } catch (Exception e) {
                 Atmosphera.LOGGER.warn("[Atmosphera] Night sky style {} is unreadable: {}", id, e.toString());
             }
         }
+        return out;
+    }
+
+    /** Render thread, at a resource reload: the photo is read again too. */
+    static void packsRead(Meta[] read) {
+        release();
+        System.arraycopy(read, 0, META, 0, META.length);
     }
 
     /** 0.19.0 (ATMOS-005): in range whatever a pack writes (a field of view of 0 gave infinity, a negative weight no photo). */
@@ -462,7 +461,7 @@ public final class NightSky {
         loadedDetail = null;
     }
 
-    /** Frees the photo (resource reload, shutdown); the next frame loads it again. */
+    /** Frees the photo; the next frame loads it again. The styles' numbers stay until the next resource reload (0.25.14). */
     public static void release() {
         if (uploading != null) {
             uploading.free();
@@ -477,15 +476,7 @@ public final class NightSky {
             pending = null;
         }
         freeTexture();
-        metaLoaded = false;
+        java.util.Arrays.fill(FAILED, false); // the next world tries again
         cacheNight = UNKNOWN_NIGHT;
-    }
-
-    /** Reloads the styles with the resource packs (a pack may replace them). */
-    public static final class Loader implements ResourceManagerReloadListener {
-        @Override
-        public void onResourceManagerReload(ResourceManager manager) {
-            Minecraft.getInstance().execute(NightSky::release);
-        }
     }
 }

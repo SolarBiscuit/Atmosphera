@@ -267,54 +267,48 @@ public final class SkyPass {
         return any;
     }
 
-    /** 0.10.0: the resource pack moon's disc radius (moon radii), measured once per resource reload; NaN = unknown. */
-    private static float packDisc = Float.NaN;
+    /** 0.10.0: the resource pack moon's disc radius (moon radii), measured once per resource reload. */
+    private static float packDisc = 1f;
 
-    /** Resource reload: the pack moon is measured again. */
-    static void packMoonChanged() {
-        packDisc = Float.NaN;
+    static void packMoonRead(float disc) {
+        packDisc = disc;
     }
 
     /**
      * The full-moon cell of the pack's moon_phases.png: the farthest texel from the cell's center that is at least half
      * as bright as the brightest, in moon radii (the shader's quad spans +-2 moon radii over the cell). 1 when the
-     * texture cannot be read (vanilla's moon fills half the cell).
+     * texture cannot be read (vanilla's moon fills half the cell). Any thread (0.25.14).
      */
-    private static float packDisc() {
-        if (Float.isNaN(packDisc)) {
-            packDisc = 1f;
-            try (java.io.InputStream in = Minecraft.getInstance().getResourceManager().getResource(PACK_MOON).orElseThrow().open();
-                 com.mojang.blaze3d.platform.NativeImage img = com.mojang.blaze3d.platform.NativeImage.read(in)) {
-                int cw = img.getWidth() / 4;
-                int ch = img.getHeight() / 2;
-                if (cw < 1 || ch < 1) {
-                    return packDisc; // 0.19.0 (ATMOS-008): no eight cells in it
-                }
-                int step = Math.max(1, Math.max(cw, ch) / 256); // a 4K pack: every 4th texel, on the render thread
-                float peak = 0f;
-                for (int y = 0; y < ch; y += step) {
-                    for (int x = 0; x < cw; x += step) {
-                        peak = Math.max(peak, texel(img.getPixelRGBA(x, y)));
-                    }
-                }
-                double cx = (cw - 1) / 2.0;
-                double cy = (ch - 1) / 2.0;
-                double far = 0.0;
-                for (int y = 0; y < ch; y += step) {
-                    for (int x = 0; x < cw; x += step) {
-                        if (peak > 0f && texel(img.getPixelRGBA(x, y)) >= 0.5f * peak) {
-                            far = Math.max(far, Math.hypot(x - cx, y - cy) + 0.5);
-                        }
-                    }
-                }
-                if (far > 0.0) {
-                    packDisc = (float) Math.min(2.0, far / (cw / 2.0) * 2.0);
-                }
-            } catch (Exception e) {
-                Atmosphera.LOGGER.debug("[Atmosphera] Atmosphera could not measure the pack moon: {}", e.toString());
+    static float packDisc(net.minecraft.server.packs.resources.ResourceManager manager) {
+        try (java.io.InputStream in = manager.getResource(PACK_MOON).orElseThrow().open();
+             com.mojang.blaze3d.platform.NativeImage img = com.mojang.blaze3d.platform.NativeImage.read(in)) {
+            int cw = img.getWidth() / 4;
+            int ch = img.getHeight() / 2;
+            if (cw < 1 || ch < 1) {
+                return 1f; // 0.19.0 (ATMOS-008): no eight cells in it
             }
+            int step = Math.max(1, Math.max(cw, ch) / 256); // a 4K pack: every 4th texel
+            float peak = 0f;
+            for (int y = 0; y < ch; y += step) {
+                for (int x = 0; x < cw; x += step) {
+                    peak = Math.max(peak, texel(img.getPixelRGBA(x, y)));
+                }
+            }
+            double cx = (cw - 1) / 2.0;
+            double cy = (ch - 1) / 2.0;
+            double far = 0.0;
+            for (int y = 0; y < ch; y += step) {
+                for (int x = 0; x < cw; x += step) {
+                    if (peak > 0f && texel(img.getPixelRGBA(x, y)) >= 0.5f * peak) {
+                        far = Math.max(far, Math.hypot(x - cx, y - cy) + 0.5);
+                    }
+                }
+            }
+            return far > 0.0 ? (float) Math.min(2.0, far / (cw / 2.0) * 2.0) : 1f;
+        } catch (Exception e) {
+            Atmosphera.LOGGER.debug("[Atmosphera] Atmosphera could not measure the pack moon: {}", e.toString());
+            return 1f;
         }
-        return packDisc;
     }
 
     /** Brightness times opacity of a NativeImage texel (ABGR). */
@@ -534,7 +528,7 @@ public final class SkyPass {
             GL20C.glUniform4fv(u[31], PHOTO_U);
             GL20C.glUniform4fv(u[24], NEB_U);
             GL20C.glUniform4f(u[25], turnCos, turnSin, shown, 0f);
-            GL20C.glUniform4f(u[26], pack ? packDisc() : 1f, 0f, 0f, 0f);
+            GL20C.glUniform4f(u[26], pack ? packDisc : 1f, 0f, 0f, 0f);
             // 0.10.0: the stars' twinkle on the smoothed world clock (wrapped every 6 hours).
             GL20C.glUniform4f(u[27], (float) (com.solarbiscuit.atmosphera.lib.wind.AtmosClock.worldSeconds(level, partial) % 21600.0),
                     AtmospheraConfig.twinkle.get().floatValue(), AtmospheraConfig.twinkleSpeed.get().floatValue(), 0f);
@@ -680,6 +674,7 @@ public final class SkyPass {
         GL20C.glDrawBuffers(GL30C.GL_COLOR_ATTACHMENT0);
         if (GL30C.glCheckFramebufferStatus(GL30C.GL_FRAMEBUFFER) != GL30C.GL_FRAMEBUFFER_COMPLETE) {
             Atmosphera.LOGGER.error("[Atmosphera] Atmosphera sky look-up framebuffer incomplete; the sky is off");
+            release(); // 0.25.14: its textures and programs stayed
             compileFailed = true;
             return false;
         }

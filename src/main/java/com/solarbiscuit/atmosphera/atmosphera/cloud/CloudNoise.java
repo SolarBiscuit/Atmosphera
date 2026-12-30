@@ -25,9 +25,13 @@ public final class CloudNoise {
     static final int SHAPE = 128;
     static final int DETAIL = 32;
 
-    private static volatile byte[] shape;
-    private static volatile byte[] detail;
-    private static Thread thread;
+    record Made(byte[] shape, byte[] detail) {
+    }
+
+    private static Made made;
+    /** 0.25.14 (AR-28): the number of the build whose result is wanted, 0 for none. */
+    private static int wanted;
+    private static int builds;
     private static int shapeTexture;
     private static int detailTexture;
 
@@ -39,26 +43,55 @@ public final class CloudNoise {
         if (shapeTexture != 0) {
             return true;
         }
-        if (thread == null) {
-            thread = new Thread(() -> {
+        int number = order();
+        if (number != 0) {
+            Thread thread = new Thread(() -> {
                 long t0 = System.nanoTime();
                 byte[] d = detail();
                 byte[] s = shape();
-                detail = d;
-                shape = s;
-                Atmosphera.LOGGER.info("[Atmosphera] cloud noise made in {} ms", (System.nanoTime() - t0) / 1_000_000L);
+                if (store(number, new Made(s, d))) {
+                    Atmosphera.LOGGER.info("[Atmosphera] cloud noise made in {} ms", (System.nanoTime() - t0) / 1_000_000L);
+                }
             }, "Atmosphera cloud noise");
             thread.setDaemon(true);
             thread.setPriority(Thread.NORM_PRIORITY - 2);
             thread.start();
         }
-        if (shape == null) {
+        Made blocks = take();
+        if (blocks == null) {
             return false;
         }
-        shapeTexture = upload("Atmosphera cloud shape", shape, SHAPE);
-        detailTexture = upload("Atmosphera cloud detail", detail, DETAIL);
-        shape = detail = null;
+        shapeTexture = upload("Atmosphera cloud shape", blocks.shape(), SHAPE);
+        detailTexture = upload("Atmosphera cloud detail", blocks.detail(), DETAIL);
         return true;
+    }
+
+    /** The number of a build to start now, or 0 while one is on its way. */
+    static synchronized int order() {
+        return wanted != 0 ? 0 : (wanted = ++builds);
+    }
+
+    /** A finished build's result, unless the build was given up in the meantime: then it is dropped. */
+    static synchronized boolean store(int number, Made result) {
+        if (number != wanted) {
+            return false;
+        }
+        made = result;
+        return true;
+    }
+
+    /** The finished result, once; null until then. */
+    static synchronized Made take() {
+        Made result = made;
+        if (result != null) {
+            giveUp();
+        }
+        return result;
+    }
+
+    static synchronized void giveUp() {
+        wanted = 0;
+        made = null;
     }
 
     static int shapeTexture() {
@@ -75,9 +108,7 @@ public final class CloudNoise {
             GpuResources.deleteTexture(detailTexture);
             shapeTexture = detailTexture = 0;
         }
-        // finished results nobody took are dropped with the thread; a running one ends by itself
-        thread = null;
-        shape = detail = null;
+        giveUp(); // a running thread ends by itself
     }
 
     private static int upload(String owner, byte[] voxels, int size) {

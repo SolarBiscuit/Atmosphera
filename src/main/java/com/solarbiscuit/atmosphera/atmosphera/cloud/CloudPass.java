@@ -82,6 +82,10 @@ public final class CloudPass {
     /** The player wants no clouds at all. */
     private static boolean bare;
     private static long firstNanos;
+    /** 0.25.14 (AR-27): in a dimension without clouds their textures are freed after this long. */
+    static final long KEEP_NANOS = 60_000_000_000L;
+    /** When the player was last in a dimension with clouds. */
+    private static long belongedNanos;
     private static final CloudLight LIGHT = new CloudLight();
     private static final float[] PLACE = new float[4];
 
@@ -118,9 +122,18 @@ public final class CloudPass {
             bare = aside && CloudOptions.instead.get() == CloudOptions.Instead.NONE;
             GameClouds.update(aside && CloudOptions.instead.get() == CloudOptions.Instead.MINECRAFT);
             pickQuality();
-            if (CloudMap.allocated() && (!feature.isActive() || quality == null || Minecraft.getInstance().level == null)) {
+            if (!CloudMap.allocated()) {
+                return;
+            }
+            ClientLevel level = Minecraft.getInstance().level;
+            if (!feature.isActive() || quality == null || level == null) {
                 release(false);
                 Atmosphera.LOGGER.info("[Atmosphera] clouds off: their memory was freed");
+            } else if (belongs(level)) {
+                belongedNanos = System.nanoTime();
+            } else if (longGone(System.nanoTime(), belongedNanos)) {
+                releaseTextures(false); // the programs stay: the way back compiles nothing
+                Atmosphera.LOGGER.info("[Atmosphera] no clouds in this dimension for a minute: their textures were freed");
             }
         });
     }
@@ -197,6 +210,10 @@ public final class CloudPass {
         return !ownClouds && !listedOff;
     }
 
+    static boolean longGone(long now, long belonged) {
+        return now - belonged > KEEP_NANOS;
+    }
+
     /** Whether a dimension's effects class has a {@code renderClouds} of its own (Forge's hook for modded dimensions). */
     static boolean drawsOwnClouds(Class<?> type) {
         for (java.lang.reflect.Method method : type.getMethods()) {
@@ -217,6 +234,7 @@ public final class CloudPass {
         if (quality == null) {
             return;
         }
+        belongedNanos = System.nanoTime();
         Vec3 camera = ctx.camera();
         CloudMap.farthest(CloudOptions.look().distance());
         if (!CloudMap.update(level, camera.x, camera.z, ctx.partialTick(), CloudOptions.settings())) {
@@ -431,9 +449,16 @@ public final class CloudPass {
     public static void release(boolean closing) {
         FLAT.release();
         JOIN.release();
-        CloudShade.release();
-        CloudMirror.release();
-        CloudDome.release();
+        CloudShade.releasePrograms();
+        CloudMirror.releasePrograms();
+        CloudDome.releasePrograms();
+        releaseTextures(closing);
+    }
+
+    private static void releaseTextures(boolean closing) {
+        CloudShade.releaseTextures();
+        CloudMirror.releaseTextures();
+        CloudDome.releaseTextures();
         CloudNoise.release();
         CloudMap.release(closing);
     }

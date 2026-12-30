@@ -3,16 +3,12 @@ package com.solarbiscuit.atmosphera.atmosphera.cloud;
 import com.solarbiscuit.atmosphera.atmosphera.Atmosphera;
 import com.solarbiscuit.atmosphera.atmosphera.AtmospheraConfig;
 import com.solarbiscuit.atmosphera.lib.options.AtmosConfig;
-import com.solarbiscuit.atmosphera.lib.options.AtmosPaths;
 import com.solarbiscuit.atmosphera.lib.options.Profiles;
 import com.solarbiscuit.atmosphera.lib.options.Profiles.Preset;
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.TickEvent;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -28,14 +24,13 @@ public final class CloudUpgrade {
     private CloudUpgrade() {
     }
 
-    /** In the mod's constructor, before Forge reads the file and writes the new settings into it. */
-    public static void register() {
-        Path file = AtmosPaths.file(Atmosphera.MOD_ID + "-client.toml");
-        try {
-            waiting = Files.exists(file) && !SECTION.matcher(Files.readString(file)).find();
-        } catch (IOException | RuntimeException e) {
-            waiting = false;
-        }
+    /**
+     * In the mod's constructor, before Forge reads the file and writes the new settings into it.
+     *
+     * @param settings the settings file as it is now, null when there is none
+     */
+    public static void register(String settings) {
+        waiting = settings != null && !SECTION.matcher(settings).find();
         if (waiting) {
             MinecraftForge.EVENT_BUS.addListener((TickEvent.ClientTickEvent e) -> {
                 // the presets come with the resources

@@ -456,11 +456,14 @@ final class CloudDome {
         from = to = drawing = drawingSun = sun = null;
     }
 
-    static void release() {
+    static void releasePrograms() {
         SUN.release();
         DOME.release();
         NEAR.release();
         FAR.release();
+    }
+
+    static void releaseTextures() {
         if (near != null) {
             near.release();
         }

@@ -79,8 +79,11 @@ final class CloudMirror {
         drawnNanos = now;
     }
 
-    static void release() {
+    static void releasePrograms() {
         MIRROR.release();
+    }
+
+    static void releaseTextures() {
         if (map != null) {
             map.release();
         }

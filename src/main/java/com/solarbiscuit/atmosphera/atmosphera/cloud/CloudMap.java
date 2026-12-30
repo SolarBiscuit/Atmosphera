@@ -5,6 +5,7 @@ import com.solarbiscuit.atmosphera.atmosphera.mixin.BiomeManagerAccessor;
 import com.solarbiscuit.atmosphera.lib.gpu.GlCalls;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.NativeMemory;
+import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.Textures;
 import com.solarbiscuit.atmosphera.lib.gpu.Uploads;
 import com.solarbiscuit.atmosphera.lib.util.AtmosMath;
@@ -241,7 +242,7 @@ public final class CloudMap {
         int first = w.rowsUp;
         int rows = from == null ? CloudBuilder.SIZE - first : Math.min(ROWS_PER_FRAME, CloudBuilder.SIZE - first);
         ByteBuffer part = w.pixels.slice(first * CloudBuilder.SIZE * 4, rows * CloudBuilder.SIZE * 4);
-        Textures.with2D(9, key.texture, () -> {
+        Textures.with2D(PostUnits.LAST, key.texture, () -> {
             Uploads.begin(4);
             try {
                 GlCalls.texSubImage2D(GL11C.GL_TEXTURE_2D, 0, 0, first, CloudBuilder.SIZE, rows, GL11C.GL_RGBA,

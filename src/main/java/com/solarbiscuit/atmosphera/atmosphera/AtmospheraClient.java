@@ -10,9 +10,8 @@ import com.solarbiscuit.atmosphera.atmosphera.cloud.GameClouds;
 import com.solarbiscuit.atmosphera.atmosphera.sky.BowPass;
 import com.solarbiscuit.atmosphera.atmosphera.sky.MoonMap;
 import com.solarbiscuit.atmosphera.atmosphera.sky.MoonOverlay;
-import com.solarbiscuit.atmosphera.atmosphera.sky.NebulaImages;
-import com.solarbiscuit.atmosphera.atmosphera.sky.NightSky;
 import com.solarbiscuit.atmosphera.atmosphera.sky.SkyEvents;
+import com.solarbiscuit.atmosphera.atmosphera.sky.SkyFiles;
 import com.solarbiscuit.atmosphera.atmosphera.sky.SkyPass;
 import com.solarbiscuit.atmosphera.lib.client.AtmosLifecycle;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
@@ -25,11 +24,12 @@ final class AtmospheraClient {
     private AtmospheraClient() {
     }
 
-    static void init(IEventBus modBus) {
+    /** {@code settings}: the settings file before Forge reads it, null when there is none. */
+    static void init(IEventBus modBus, String settings) {
         AtmospheraConfig.register();
         SkyPass.register();
         CloudPass.register();
-        CloudUpgrade.register();
+        CloudUpgrade.register(settings);
         modBus.addListener(CloudTestOps::send);
         // 0.14.1: the left world is let go at once.
         AtmosLifecycle.onLeave(Atmosphera.MOD_ID, (dimension, disconnect) -> {
@@ -47,9 +47,8 @@ final class AtmospheraClient {
         AtmosLifecycle.onShutdown(Atmosphera.MOD_ID, () -> release(true));
         modBus.addListener((RegisterClientReloadListenersEvent e) -> {
             e.registerReloadListener(new AirData.Loader());
-            e.registerReloadListener(new NebulaImages.Loader());
+            e.registerReloadListener(new SkyFiles());
             e.registerReloadListener(new MoonMap.Loader());
-            e.registerReloadListener(new NightSky.Loader());
             e.registerReloadListener((net.minecraft.server.packs.resources.ResourceManagerReloadListener) m -> GameClouds.packsChanged());
         });
     }

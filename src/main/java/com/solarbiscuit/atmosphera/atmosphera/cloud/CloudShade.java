@@ -216,11 +216,14 @@ final class CloudShade implements CloudCover.Provider {
             return;
         }
         int state = GL32C.glClientWaitSync(fence, 0, 0L);
-        if (state != GL32C.GL_ALREADY_SIGNALED && state != GL32C.GL_CONDITION_SATISFIED) {
+        if (state == GL32C.GL_TIMEOUT_EXPIRED) {
             return;
         }
         GL32C.glDeleteSync(fence);
         fence = 0L;
+        if (state == GL32C.GL_WAIT_FAILED) {
+            return; // 0.25.14: it was asked again every frame, and nothing was read any more
+        }
         GL15C.glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, buffer);
         GL15C.glGetBufferSubData(GL21C.GL_PIXEL_PACK_BUFFER, 0L, BYTES);
         GL15C.glBindBuffer(GL21C.GL_PIXEL_PACK_BUFFER, 0);
@@ -233,9 +236,12 @@ final class CloudShade implements CloudCover.Provider {
         }
     }
 
-    static void release() {
+    static void releasePrograms() {
         PROBE.release();
         SHADE.release();
+    }
+
+    static void releaseTextures() {
         if (shade != null) {
             shade.release();
         }
