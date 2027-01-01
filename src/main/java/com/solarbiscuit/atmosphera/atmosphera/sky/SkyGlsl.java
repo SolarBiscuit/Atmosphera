@@ -221,7 +221,7 @@ final class SkyGlsl {
                     float ta = t0 * t0 * tMax;
                     float tb = t1 * t1 * tMax;
                     float t = 0.5 * (ta + tb);
-                    float step = tb - ta;
+                    float run = tb - ta;
                     vec3 p = vec3(0.0, r, 0.0) + dir * t;
                     float rr = length(p);
                     vec3 ray;
@@ -231,7 +231,7 @@ final class SkyGlsl {
                     float muSun = dot(p, sun) / rr;
                     vec3 sunT = sky_transmittance(rr, muSun);
                     vec3 s = (ray * pr + mie * pm) * sunT + (ray + vec3(mie)) * sky_ms(rr, muSun);
-                    vec3 stepT = exp(-ext * step);
+                    vec3 stepT = exp(-ext * run);
                     lum += trans * (s - s * stepT) / max(ext, vec3(1e-6));
                     trans *= stepT;
                 }

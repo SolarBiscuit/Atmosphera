@@ -106,7 +106,7 @@ public final class CloudGlsl {
             void main() {
                 // the place on the base this cell stands for, in the copy of the map nearest to the middle
                 vec2 foot = (fract(v_Uv - u_CloudMap.xy + 0.5) - 0.5) / u_CloudMap.w;
-                float step = u_CloudRay.z / 16.0;
+                float stride = u_CloudRay.z / 16.0;
                 float depth = 0.0;
                 vec4 left = vec4(1.0);
                 for (int i = 15; i >= 0; i--) {
@@ -114,9 +114,9 @@ public final class CloudGlsl {
                     vec3 at = vec3(foot - u_CloudRay.xy * y, 0.0).xzy;
                     vec4 m = cloud_map(at.xz);
                     at.y = u_CloudDeck.x + y * u_CloudDeck.y;
-                    depth += cloud_density(at, y, m, 24.0) * step;
+                    depth += cloud_density(at, y, m, 24.0) * stride;
                     if (i % 4 == 0) {
-                        left[i / 4] = exp(-0.25 * depth);
+                        left = vec4(exp(-0.25 * depth), left.xyz);  // the lowest comes last and ends in x
                     }
                 }
                 fragColor = left;
@@ -139,6 +139,10 @@ public final class CloudGlsl {
                 return vec4(outer.x, inner.x, inner.y, outer.y);
             }
 
+            float light(ivec2 cell, ivec2 size) {
+                return texelFetch(u_CloudSun, cell % size, 0).r;
+            }
+
             void main() {
                 ivec2 size = textureSize(u_CloudSun, 0);
                 vec2 at = gl_FragCoord.xy * 0.5 - 0.5;
@@ -146,10 +150,12 @@ public final class CloudGlsl {
                 vec4 across = weights(fract(at.x));
                 vec4 down = weights(fract(at.y));
                 float sum = 0.0;
-                for (int i = 0; i < 16; i++) {
-                    float left = texelFetch(u_CloudSun, (cell + ivec2(i % 4, i / 4)) % size, 0).r;
+                for (int i = 0; i < 4; i++) {
+                    vec4 left = vec4(light(cell + ivec2(0, i), size), light(cell + ivec2(1, i), size), light(cell + ivec2(2, i), size),
+                            light(cell + ivec2(3, i), size));
                     left *= left;
-                    sum += left * left * across[i % 4] * down[i / 4];
+                    sum += dot(left * left, across) * down.x;
+                    down = down.yzwx;
                 }
                 fragColor = vec4(clamp(sum, 0.0, 1.0), 0.0, 0.0, 1.0);
             }
@@ -281,7 +287,7 @@ public final class CloudGlsl {
                     }
                     inside = true;
                     finer = 0;
-                    float length = min(clamp(0.45 / d, 5.0, stride), end - t);
+                    float run = min(clamp(0.45 / d, 5.0, stride), end - t);
                     // the billow between this point and the light, then what the sun map knows of the rest of the way
                     vec3 toward = u_CloudLight.xyz * 14.0;
                     float beside = cloud_density(at + toward, y + toward.y / u_CloudDeck.y, m, fine * 1.5);
@@ -290,13 +296,14 @@ public final class CloudGlsl {
                     float lit = 0.62 * exp(-depth) + 0.27 * exp(-0.3 * depth) + 0.11 * exp(-0.07 * depth);
                     float open = mix(0.42, 1.0, smoothstep(0.0, 1.0, y / max(m.b, 0.05))) * (1.0 - 0.45 * m.a);
                     open *= 1.0 - 0.35 * clamp(beside / u_CloudAir.w, 0.0, 1.0);
-                    float part = seen * (1.0 - exp(-d * length));
+                    float passed = exp(-d * run);
+                    float part = seen * (1.0 - passed);
                     sun += part * lit;
                     sky += part * open;
                     far += part * t;
                     weight += part;
-                    seen *= exp(-d * length);
-                    t += length;
+                    seen *= passed;
+                    t += run;
                     jump = 0.0;
                 }
                 return vec4(sun, sky, seen <= 0.02 ? 0.0 : seen, weight > 0.0 ? far / weight : missed);
@@ -397,7 +404,7 @@ public final class CloudGlsl {
                 float phase = 0.82 + 0.18 * to * to + rim * u_CloudSkyColor.w * (0.22 + 0.78 * thin);
                 float share = max(1.0 - thin, 1e-4);
                 vec3 lum = (c.x * phase * u_CloudSunColor.rgb + c.y * u_CloudSkyColor.rgb) / share;
-                return pow(vec3(1.0) - exp(-lum * u_CloudSunColor.w), vec3(1.0 / 2.2));
+                return pow(max(vec3(1.0) - exp(-lum * u_CloudSunColor.w), 0.0), vec3(1.0 / 2.2));
             }
             """;
 

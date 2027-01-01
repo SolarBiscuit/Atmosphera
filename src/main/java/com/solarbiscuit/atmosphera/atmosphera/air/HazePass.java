@@ -217,13 +217,16 @@ public final class HazePass {
 
             void main() {
                 float depth = texture(u_Depth, v_Uv).r;
-                vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
-                vec3 dir = normalize(far.xyz / far.w);
                 float dist = 1e9;
                 if (depth < 1.0) {
                     vec4 rel = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
                     dist = length(rel.xyz / rel.w);
+                    if (dist < u_Haze.y) {
+                        discard; // 0.25.15: land close by, most of the picture, needs nothing of what follows
+                    }
                 }
+                vec4 far = u_InvViewProj * vec4(v_Uv * 2.0 - 1.0, 1.0, 1.0);
+                vec3 dir = normalize(far.xyz / far.w);
                 if (u_Sky.w > 0.5) {
                     float dh = atmos_lodDistance(v_Uv);
                     if (dh < 1e8) {
@@ -256,7 +259,7 @@ public final class HazePass {
                     float az = atan(dir.z, dir.x) - u_Sky.x;
                     float lat = clamp((0.035 - u_Sky.y) / 1.5707963, 0.0, 1.0);
                     vec3 lum = textureLod(u_SkyView, vec2(fract(az / 6.2831853), 0.5 + 0.5 * sqrt(lat)), 0.0).rgb;
-                    vec3 sky = pow(vec3(1.0) - exp(-lum * u_Haze.w), vec3(1.0 / 2.2));
+                    vec3 sky = pow(max(vec3(1.0) - exp(-lum * u_Haze.w), 0.0), vec3(1.0 / 2.2));
                     haze = mix(u_FogCol.rgb, sky, 0.5);
                 }
                 fragColor = vec4(haze * (1.0 - T), T);
