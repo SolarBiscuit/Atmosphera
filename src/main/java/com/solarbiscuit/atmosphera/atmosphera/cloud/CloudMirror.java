@@ -22,12 +22,17 @@ final class CloudMirror {
     private static final PostProgram MIRROR = new PostProgram(Atmosphera.LOGGER, "Atmosphera clouds in water", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.READ + CloudGlsl.MIRROR,
             "u_DomeTo", "u_Sky", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_Bolt",
-            "u_BoltReach");
+            "u_BoltReach")
+            .early(CloudPass::wantsPrograms);
     private static RenderTargets.Target map;
     private static long drawnNanos;
     private static final float[] AT = new float[4];
 
     private CloudMirror() {
+    }
+
+    /** 0.25.16: loads this class at the start, which names its programs for the title screen ({@code PostProgram.early}). */
+    static void register() {
     }
 
     /** The map, or 0 while it is not kept up. */

@@ -12,6 +12,7 @@ import com.solarbiscuit.atmosphera.lib.gpu.GlslPrograms;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuResources;
 import com.solarbiscuit.atmosphera.lib.gpu.GpuTimers;
 import com.solarbiscuit.atmosphera.lib.gpu.PostPasses;
+import com.solarbiscuit.atmosphera.lib.gpu.PostProgram;
 import com.solarbiscuit.atmosphera.lib.gpu.PostUnits;
 import com.solarbiscuit.atmosphera.lib.gpu.RenderTargets;
 import com.solarbiscuit.atmosphera.lib.shader.ShaderLibrary;
@@ -68,14 +69,19 @@ public final class SkyPass {
     static final int SCRATCH_UNIT = PostUnits.LAST;
 
     private static AtmosFeature feature;
-    private static int transmittanceProgram;
-    private static int multiScatterProgram;
-    private static int skyViewProgram;
-    private static int skyProgram;
-    private static int[] viewU;
-    /** The {@code skyU} array whose program got its sampler units (0.16.8). */
+    /** 0.25.16: compiled on the title screen (the last takes 60 ms) and kept between worlds. */
+    private static final PostProgram TRANSMITTANCE = program("Atmosphera sky transmittance", SkyGlsl.TRANSMITTANCE);
+    private static final PostProgram MULTI_SCATTER = program("Atmosphera sky multiple scattering", SkyGlsl.MULTISCATTER, "u_Transmittance");
+    private static final PostProgram SKY_VIEW = program("Atmosphera sky view", SkyGlsl.SKYVIEW, "u_Transmittance", "u_MultiScatter", "u_SkyCam");
+    private static final PostProgram SKY = program("Atmosphera sky", ShaderLibrary.SUN + SkyGlsl.SKY,
+            "u_Transmittance", "u_SkyView", "u_Noise", "u_PackSun", "u_PackMoon", "u_InvViewProj",
+            "u_SkyCam", "u_Sun", "u_Moon", "u_MoonPhase", "u_Stars", "u_Look", "u_Fog", "u_Time", "u_Look2",
+            "u_Map", "u_Fx", "u_Dog", "u_Pillar", "u_PillarCol", "u_Meteor", "u_Nebula0", "u_Nebula1", "u_Nebula2", "u_Neb", "u_NebFrame", "u_PackDisc", "u_Twinkle",
+            "u_MoonMap", "u_MoonInfo", "u_Photo", "u_PhotoV", "u_SunShape", "u_SunTint");
+    /** The locations whose program got its sampler units (0.16.8). */
     private static int[] skySamplersFor;
-    private static int[] skyU;
+    /** What only a world needs was freed since the last frame with a sky. */
+    private static boolean worldFreed = true;
     private static boolean compileFailed;
     private static int transmittance;
     private static int multiScatter;
@@ -144,18 +150,35 @@ public final class SkyPass {
                 .switchedBy(AtmospheraConfig.sky)
                 .register();
         PostPasses.register(feature, PostPasses.Stage.SKY, 0, "atmosphera_sky", SkyPass::render);
+        // 0.25.16: programs, tables and noise (2 MB) stay between worlds; only the sky's switch frees them.
         // 0.15.2 (integration test IT-1): the sky's programs, look-up tables, sky map and the nebula, moon and night-sky
         // images are freed while the sky is off or no world is shown; they stayed allocated until a shader reload. The
         // next drawn frame builds them again. Kept in the Nether and End (the feature stays on there).
         net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(
                 (net.minecraftforge.event.TickEvent.RenderTickEvent e) -> {
-                    if (e.phase != net.minecraftforge.event.TickEvent.Phase.START || skyProgram == 0 && skyMap == 0
-                            || AtmosClient.stopped()) {
+                    if (e.phase != net.minecraftforge.event.TickEvent.Phase.START || AtmosClient.stopped()) {
                         return;
                     }
-                    if (!feature.isActive() || Minecraft.getInstance().level == null) {
-                        release();
-                        Atmosphera.LOGGER.info("[Atmosphera] sky off: its textures were freed");
+                    Minecraft mc = Minecraft.getInstance();
+                    if (!feature.isActive()) {
+                        if (fbo != 0 || SKY.id() != 0) {
+                            release();
+                            Atmosphera.LOGGER.info("[Atmosphera] sky off: its textures were freed");
+                        }
+                    } else if (mc.level == null) {
+                        if (!worldFreed) {
+                            worldFreed = true;
+                            releaseSkyMap();
+                            NebulaImages.release();
+                            MoonMap.release();
+                            NightSky.release();
+                            Atmosphera.LOGGER.info("[Atmosphera] world left: the sky's images were freed");
+                        } else if (mc.getOverlay() == null) {
+                            // 0.25.16: 1 MB, made in the background; without it the sky came 1.7 s after the world
+                            SkyNoise.ready();
+                        }
+                    } else if (fbo == 0) {
+                        return;
                     } else if (!imagesFreed && System.nanoTime() - drawnNanos > KEEP_NANOS) {
                         // 0.19.0: up to 200 MB of photos for a sky that is not there; the small tables stay
                         imagesFreed = true;
@@ -393,7 +416,7 @@ public final class SkyPass {
         if (!scene.usable()) {
             return;
         }
-        if (skyProgram == 0 && !compile()) {
+        if (fbo == 0 && !prepare()) {
             return;
         }
         float partial = ctx.partialTick();
@@ -413,6 +436,7 @@ public final class SkyPass {
         int packMoon = pack ? mc.getTextureManager().getTexture(PACK_MOON).getId() : 0;
         drawnNanos = System.nanoTime();
         imagesFreed = false;
+        worldFreed = false;
         GlStateSnapshot saved = GlStateSnapshot.save();
         try {
             GL11C.glDisable(GL11C.GL_BLEND);
@@ -433,7 +457,8 @@ public final class SkyPass {
                 GpuTimers.begin("atmosphera_sky_lut");
                 bind(U_TRANSMITTANCE, transmittance);
                 bind(U_TABLE, multiScatter);
-                GlCalls.useProgram(skyViewProgram);
+                GlCalls.useProgram(SKY_VIEW.id());
+                int[] viewU = SKY_VIEW.locations();
                 GL20C.glUniform1i(viewU[0], PostUnits.unit(U_TRANSMITTANCE));
                 GL20C.glUniform1i(viewU[1], PostUnits.unit(U_TABLE));
                 GL20C.glUniform4f(viewU[2], radius, sunY, 0f, 0f);
@@ -508,8 +533,8 @@ public final class SkyPass {
                 NEB_U[u0 + 14] = NEB_MEAN[2] * glow;
                 shown = k + 1;
             }
-            GlCalls.useProgram(skyProgram);
-            int[] u = skyU;
+            GlCalls.useProgram(SKY.id());
+            int[] u = SKY.locations();
             // 0.16.8 (PF-ATM-2): sampler units once per compiled program (the locations array is new per compile)
             if (skySamplersFor != u) {
                 skySamplersFor = u;
@@ -655,14 +680,14 @@ public final class SkyPass {
         if (!drawLut(transmittance, TRANS_W, TRANS_H)) {
             return false;
         }
-        GlCalls.useProgram(transmittanceProgram);
+        GlCalls.useProgram(TRANSMITTANCE.id());
         GlslPrograms.drawFullscreen();
         if (!drawLut(multiScatter, MS_SIZE, MS_SIZE)) {
             return false;
         }
         bind(U_TRANSMITTANCE, transmittance);
-        GlCalls.useProgram(multiScatterProgram);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(multiScatterProgram, "u_Transmittance"), PostUnits.unit(U_TRANSMITTANCE));
+        GlCalls.useProgram(MULTI_SCATTER.id());
+        GL20C.glUniform1i(MULTI_SCATTER.u(0), PostUnits.unit(U_TRANSMITTANCE));
         GlslPrograms.drawFullscreen();
         staticLuts = true;
         return true;
@@ -695,26 +720,23 @@ public final class SkyPass {
         return id;
     }
 
-    private static boolean compile() {
-        String header = GlslPrograms.header();
-        transmittanceProgram = GlslPrograms.compile("Atmosphera sky transmittance", GlslPrograms.FULLSCREEN_VERTEX,
-                header + SkyGlsl.TRANSMITTANCE);
-        multiScatterProgram = GlslPrograms.compile("Atmosphera sky multiple scattering", GlslPrograms.FULLSCREEN_VERTEX,
-                header + SkyGlsl.MULTISCATTER);
-        skyViewProgram = GlslPrograms.compile("Atmosphera sky view", GlslPrograms.FULLSCREEN_VERTEX, header + SkyGlsl.SKYVIEW);
-        skyProgram = GlslPrograms.compile("Atmosphera sky", GlslPrograms.FULLSCREEN_VERTEX, header + ShaderLibrary.SUN + SkyGlsl.SKY);
-        if (transmittanceProgram == 0 || multiScatterProgram == 0 || skyViewProgram == 0 || skyProgram == 0) {
-            Atmosphera.LOGGER.error("[Atmosphera] Atmosphera sky is off: a sky program did not compile (see above)");
+    private static PostProgram program(String name, String source, String... uniforms) {
+        return new PostProgram(Atmosphera.LOGGER, name, "Atmosphera sky", () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + source, uniforms)
+                .early(SkyPass::wantsPrograms);
+    }
+
+    /** 0.25.16: on the title screen, for the programs of the sky and its bows. */
+    static boolean wantsPrograms() {
+        return feature != null && feature.isActive();
+    }
+
+    /** The programs that were not compiled on the title screen, the tables and the framebuffer. */
+    private static boolean prepare() {
+        if (!TRANSMITTANCE.ready() || !MULTI_SCATTER.ready() || !SKY_VIEW.ready() || !SKY.ready()) {
             release();
             compileFailed = true;
             return false;
         }
-        viewU = com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(skyViewProgram, "u_Transmittance", "u_MultiScatter", "u_SkyCam");
-        skyU = com.solarbiscuit.atmosphera.lib.gpu.PostProgram.locate(skyProgram, "u_Transmittance", "u_SkyView", "u_Noise", "u_PackSun", "u_PackMoon", "u_InvViewProj",
-                "u_SkyCam", "u_Sun", "u_Moon", "u_MoonPhase", "u_Stars", "u_Look", "u_Fog", "u_Time", "u_Look2",
-                "u_Map", "u_Fx", "u_Dog", "u_Pillar", "u_PillarCol", "u_Meteor", "u_Nebula0", "u_Nebula1", "u_Nebula2", "u_Neb", "u_NebFrame", "u_PackDisc", "u_Twinkle",
-                "u_MoonMap", "u_MoonInfo", "u_Photo", "u_PhotoV", "u_SunShape", "u_SunTint");
-        eventsUploaded = false;
         transmittance = lut("Atmosphera sky transmittance", TRANS_W, TRANS_H, false);
         multiScatter = lut("Atmosphera sky multiple scattering", MS_SIZE, MS_SIZE, false);
         skyView = lut("Atmosphera sky view", VIEW_W, VIEW_H, true);
@@ -727,12 +749,11 @@ public final class SkyPass {
 
     /** Frees programs, tables and the framebuffer; the next frame rebuilds them. */
     public static void release() {
-        for (int p : new int[] {transmittanceProgram, multiScatterProgram, skyViewProgram, skyProgram}) {
-            if (p != 0) {
-                GpuResources.deleteProgram(p);
-            }
-        }
-        transmittanceProgram = multiScatterProgram = skyViewProgram = skyProgram = 0;
+        TRANSMITTANCE.release();
+        MULTI_SCATTER.release();
+        SKY_VIEW.release();
+        SKY.release();
+        eventsUploaded = false;
         for (int t : new int[] {transmittance, multiScatter, skyView}) {
             if (t != 0) {
                 GpuResources.deleteTexture(t);
@@ -752,7 +773,7 @@ public final class SkyPass {
         staticLuts = false;
         viewAttached = false;
         lutSun = Float.NaN;
-        // 0.15.1: the shader reload tries again (compile() sets the flag after its own release).
+        // 0.15.1: the shader reload tries again (prepare() sets the flag after its own release).
         compileFailed = false;
     }
 }

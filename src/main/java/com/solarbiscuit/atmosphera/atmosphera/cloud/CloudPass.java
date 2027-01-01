@@ -67,7 +67,8 @@ public final class CloudPass {
 
     private static final PostProgram JOIN = new PostProgram(Atmosphera.LOGGER, "Atmosphera clouds", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + CloudGlsl.DOME + CloudGlsl.JOIN,
-            "u_Depth", "u_DomeTo", "u_NearMap", "u_FarMap", "atmos_DhDepth", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj", "u_Forward");
+            "u_Depth", "u_DomeTo", "u_NearMap", "u_FarMap", "atmos_DhDepth", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj", "u_Forward")
+            .early(CloudPass::wantsPrograms);
     /** The qualities a test takes in turn; empty: the player's. */
     private static final String[] CYCLE = DevFlags.text("clouds_cycle", "").isEmpty() ? new String[0] : DevFlags.text("clouds_cycle", "").split(",");
     private static final long HOLD = Long.parseLong(DevFlags.text("clouds_hold", "30")) * 1_000_000_000L;
@@ -109,6 +110,8 @@ public final class CloudPass {
     public static void register() {
         feature = AtmosFeature.builder(Atmosphera.MOD_ID, "clouds").uses(AtmosFeature.Uses.WORLD_PASS).switchedBy(CloudOptions.clouds).register();
         PostPasses.register(feature, PostPasses.Stage.CLOUDS, -5, "atmosphera_clouds", CloudPass::render);
+        CloudDome.register();
+        CloudMirror.register();
         com.solarbiscuit.atmosphera.lib.world.CloudCover.register(feature, CloudShade.INSTANCE);
         com.solarbiscuit.atmosphera.lib.world.SkyView.registerOver(feature, CloudMirror::texture);
         MinecraftForge.EVENT_BUS.addListener(CloudBolts::seen);
@@ -126,7 +129,10 @@ public final class CloudPass {
                 return;
             }
             ClientLevel level = Minecraft.getInstance().level;
-            if (!feature.isActive() || quality == null || level == null) {
+            if (feature.isActive() && quality != null && level == null) {
+                releaseTextures(false); // 0.25.16: the programs stay for the next world
+                Atmosphera.LOGGER.info("[Atmosphera] world left: the clouds' textures were freed");
+            } else if (!feature.isActive() || quality == null) {
                 release(false);
                 Atmosphera.LOGGER.info("[Atmosphera] clouds off: their memory was freed");
             } else if (belongs(level)) {
@@ -136,6 +142,11 @@ public final class CloudPass {
                 Atmosphera.LOGGER.info("[Atmosphera] no clouds in this dimension for a minute: their textures were freed");
             }
         });
+    }
+
+    /** 0.25.16: compiled on the title screen, not in the first seconds of a world. */
+    static boolean wantsPrograms() {
+        return feature != null && feature.isActive();
     }
 
     public static boolean registered() {

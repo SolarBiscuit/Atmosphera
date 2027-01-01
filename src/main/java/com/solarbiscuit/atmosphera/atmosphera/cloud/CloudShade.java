@@ -42,10 +42,12 @@ final class CloudShade implements CloudCover.Provider {
 
     private static final PostProgram PROBE = new PostProgram(Atmosphera.LOGGER, "Atmosphera cloud probe", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.PROBE,
-            "u_DomeTo", "u_CloudShade", "u_DomeAtTo", "u_CloudLight", "u_Place", "u_Ray");
+            "u_DomeTo", "u_CloudShade", "u_DomeAtTo", "u_CloudLight", "u_Place", "u_Ray")
+            .early(CloudPass::wantsPrograms);
 
     private static final PostProgram SHADE = new PostProgram(Atmosphera.LOGGER, "Atmosphera cloud shadows", "Atmosphera clouds",
-            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.SHADE_DRAW, "u_CloudSun");
+            () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.SHADE_DRAW, "u_CloudSun")
+            .early(CloudPass::wantsPrograms);
 
     private static RenderTargets.Target shade;
     /** The sun map the shadows were last made from, as {@link CloudDome#suns}. */

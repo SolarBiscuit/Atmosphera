@@ -112,23 +112,27 @@ final class CloudDome {
 
     private static final PostProgram SUN = new PostProgram(Atmosphera.LOGGER, "Atmosphera cloud sun map", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.DENSITY + CloudGlsl.SUN_DRAW,
-            "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay");
+            "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay")
+            .early(CloudPass::wantsPrograms);
     private static final PostProgram DOME = new PostProgram(Atmosphera.LOGGER, "Atmosphera cloud dome", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.DENSITY + CloudGlsl.SUN
             + CloudGlsl.DOME + CloudGlsl.MARCH + CloudGlsl.DOME_DRAW,
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay",
-            "u_CloudSun", "u_CloudLight", "u_Dome");
+            "u_CloudSun", "u_CloudLight", "u_Dome")
+            .early(CloudPass::wantsPrograms);
 
     private static final PostProgram FAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera far clouds", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.DOME + CloudGlsl.LOOK + CloudGlsl.READ + CloudGlsl.FAR_DRAW,
             "u_DomeFrom", "u_DomeTo", "u_NearMap", "u_DomeAtFrom", "u_DomeAtTo", "u_DomeMix", "u_CloudLight", "u_InvViewProj",
-            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_Bolt", "u_BoltReach");
+            "u_CloudSunColor", "u_CloudSkyColor", "u_CloudHaze", "u_Bolt", "u_BoltReach")
+            .early(CloudPass::wantsPrograms);
     private static final PostProgram NEAR = new PostProgram(Atmosphera.LOGGER, "Atmosphera near clouds", "Atmosphera clouds",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + CloudGlsl.MAP + CloudGlsl.DENSITY + CloudGlsl.SUN
             + CloudGlsl.LOOK + CloudGlsl.MARCH + CloudGlsl.NEAR_DRAW,
             "u_CloudFrom", "u_CloudTo", "u_CloudMap", "u_CloudDeck", "u_CloudShape", "u_CloudDetail", "u_CloudAir", "u_CloudRay",
             "u_CloudSun", "u_CloudLight", "u_Depth", "u_InvViewProj", "u_Near", "u_NearCell",
-            "u_Glow", "u_CloudSunColor", "u_CloudSkyColor", "u_Bolt", "u_BoltReach");
+            "u_Glow", "u_CloudSunColor", "u_CloudSkyColor", "u_Bolt", "u_BoltReach")
+            .early(CloudPass::wantsPrograms);
     /** Blocks round the camera the dome leaves to the near march, while the deck is closer than that. */
     static final float NEAR_RADIUS = 192f;
     /** Enough for a ray that stays in thin cloud all the way: with 24 it ended there and left holes. */
@@ -157,6 +161,10 @@ final class CloudDome {
     private static CloudOptions.Shape shape = CloudOptions.Shape.DEFAULT;
 
     private CloudDome() {
+    }
+
+    /** 0.25.16: loads this class at the start, which names its programs for the title screen ({@code PostProgram.early}). */
+    static void register() {
     }
 
     static boolean ready() {

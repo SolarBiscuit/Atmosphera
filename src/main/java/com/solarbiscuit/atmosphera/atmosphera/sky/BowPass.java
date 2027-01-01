@@ -34,7 +34,7 @@ public final class BowPass {
     /** 0.14.2: the shared post-program holder (AtmospheraLib 0.11.0). */
     private static final com.solarbiscuit.atmosphera.lib.gpu.PostProgram PROGRAM = new com.solarbiscuit.atmosphera.lib.gpu.PostProgram(Atmosphera.LOGGER, "Atmosphera bows", "Atmosphera rainbows",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + BowPass.BOWS,
-            "u_Depth", "u_InvViewProj", "u_Bow", "u_Bow2");
+            "u_Depth", "u_InvViewProj", "u_Bow", "u_Bow2").early(SkyPass::wantsPrograms);
 
     private BowPass() {
     }

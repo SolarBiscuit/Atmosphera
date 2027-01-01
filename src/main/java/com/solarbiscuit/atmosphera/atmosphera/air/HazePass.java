@@ -43,7 +43,8 @@ public final class HazePass {
     /** 0.14.2: the shared post-program holder (AtmospheraLib 0.11.0). */
     private static final com.solarbiscuit.atmosphera.lib.gpu.PostProgram PROGRAM = new com.solarbiscuit.atmosphera.lib.gpu.PostProgram(Atmosphera.LOGGER, "Atmosphera haze", "Atmosphera haze",
             () -> GlslPrograms.FULLSCREEN_VERTEX, () -> GlslPrograms.header() + LodHost.GLSL + HazePass.HAZE,
-            "u_Depth", "atmos_DhDepth", "u_SkyView", "u_InvViewProj", "u_Haze", "u_Sky", "u_FogCol", "u_Forward", "u_Limit");
+            "u_Depth", "atmos_DhDepth", "u_SkyView", "u_InvViewProj", "u_Haze", "u_Sky", "u_FogCol", "u_Forward", "u_Limit")
+            .early(() -> feature != null && feature.isActive());
 
     /** 0.22.0: whether the haze stretches with the LODs' reach. */
     public enum Reach {
